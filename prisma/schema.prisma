@@ -458,6 +458,8 @@ model Notification {
   data      Json?
   readAt    DateTime? @map("read_at") @db.Timestamptz(3)
   createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  /// Specialist notices are also emailed; set once handed to the mail provider (null = not yet).
+  emailSentAt DateTime? @map("email_sent_at") @db.Timestamptz(3)
 
   user User @relation(fields: [userId], references: [id], onDelete: Restrict)
 

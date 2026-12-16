@@ -20,6 +20,8 @@ export interface JobsResult {
   ranAt: string;
   expired: { pastStart: number; ttl: number };
   reminders: { customers: number; staff: number };
+  /** Specialist notices emailed by this run (normally already sent right after they were written). */
+  staffEmails: number;
 }
 
 /**
@@ -53,7 +55,8 @@ export class JobsService {
   async runAll(now: Date = new Date()): Promise<JobsResult> {
     const expired = await this.expirePending(now);
     const reminders = await this.sendReminders(now);
-    const result = { ranAt: now.toISOString(), expired, reminders };
+    const staffEmails = await this.notifications.emailPendingStaffNotices(now);
+    const result = { ranAt: now.toISOString(), expired, reminders, staffEmails };
     this.logger.log(`Jobs: expired ${expired.pastStart}+${expired.ttl}, reminders ${reminders.customers}/${reminders.staff}`);
     return result;
   }
