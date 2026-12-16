@@ -19,3 +19,4 @@ uploads/
 
 # Database backups (npm run db:backup)
 backups/
+.dev-staff.txt
