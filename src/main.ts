@@ -23,6 +23,7 @@ async function bootstrap(): Promise<void> {
     // frontend's same-origin /api/v1 proxy.
     credentials: true,
     allowedHeaders: ['Content-Type', 'Accept', 'Authorization', 'X-Relax-CSRF'],
+    exposedHeaders: ['X-Total-Count'],
   });
   app.useGlobalPipes(appValidationPipe);
   // Site: uploaded storefront images (random names, never overwritten), served read-only with long caching.

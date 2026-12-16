@@ -1,4 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { PageQueryDto } from '../../common/paging.js';
 import { IsEnum, IsInt, IsNumber, IsOptional, IsString, Matches, Max, MaxLength, Min, MinLength } from 'class-validator';
 import { Trim } from '../../common/validation.js';
 import { BookingStatus, PaymentMethod, PaymentStatus } from '../../generated/prisma/enums.js';
@@ -35,7 +36,7 @@ export class RejectPaymentDto {
   @ApiProperty({ maxLength: 500 }) @Trim() @IsString() @MinLength(3) @MaxLength(500) reason!: string;
 }
 
-export class AdminPaymentQueryDto {
+export class AdminPaymentQueryDto extends PageQueryDto {
   @ApiPropertyOptional({ enum: PaymentStatus }) @IsOptional() @IsEnum(PaymentStatus) status?: PaymentStatus;
   @ApiPropertyOptional({ enum: PaymentMethod }) @IsOptional() @IsEnum(PaymentMethod) method?: PaymentMethod;
   @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(100) bookingId?: string;

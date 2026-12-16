@@ -1,4 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { PageQueryDto } from '../../common/paging.js';
 import { Transform } from 'class-transformer';
 import { Type } from 'class-transformer';
 import { ArrayMaxSize, ArrayUnique, IsArray, IsBoolean, IsEnum, IsIn, IsOptional, IsString, Matches, MaxLength, MinLength, ValidateNested } from 'class-validator';
@@ -77,7 +78,7 @@ export class StaffBookingDto {
   @ApiProperty({ description: 'Customer name and phone only' }) customer!: { name: string; phone: string | null };
 }
 
-export class AdminBookingQueryDto {
+export class AdminBookingQueryDto extends PageQueryDto {
   @ApiPropertyOptional({ enum: BookingStatus }) @IsOptional() @IsEnum(BookingStatus) status?: BookingStatus;
   @ApiPropertyOptional({ example: '2026-12-01' }) @IsOptional() @Matches(/^\d{4}-\d{2}-\d{2}$/) date?: string;
   /** Dashboard: date range (local dates, inclusive). Ignored when `date` is given. */

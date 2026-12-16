@@ -1,4 +1,6 @@
-import { Body, Controller, Get, HttpCode, Param, Patch, Post, Query, HttpStatus } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Param, Patch, Post, Query, HttpStatus, Res } from '@nestjs/common';
+import type { Response } from 'express';
+import { setTotal } from '../common/paging.js';
 import { ApiConflictResponse, ApiCreatedResponse, ApiOkResponse, ApiTags } from '@nestjs/swagger';
 import { CurrentUser, Roles, type AuthUser } from '../auth/auth.decorators.js';
 import { ApiAuthErrors, ApiNotFoundError, ApiValidationError, ErrorResponseDto } from '../common/swagger.js';
@@ -66,8 +68,11 @@ export class BookingsController {
   @Roles('ADMIN')
   @Get()
   @ApiOkResponse({ type: [AdminBookingDto] })
-  list(@CurrentUser() user: AuthUser, @Query() query: AdminBookingQueryDto): Promise<AdminBookingDto[]> {
-    return this.bookings.list(query, branchScope(user.access, 'bookings:read'));
+  async list(@CurrentUser() user: AuthUser, @Query() query: AdminBookingQueryDto, @Res({ passthrough: true }) res: Response): Promise<AdminBookingDto[]> {
+    const scope = branchScope(user.access, 'bookings:read');
+    const [rows, total] = await Promise.all([this.bookings.list(query, scope), this.bookings.count(query, scope)]);
+    setTotal(res, total);
+    return rows;
   }
 
   @Permissions('bookings:read')

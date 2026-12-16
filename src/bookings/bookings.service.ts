@@ -1,4 +1,5 @@
 import { AccountService } from '../account/account.service.js';
+import { pageArgs } from '../common/paging.js';
 import type { AddressDto } from '../account/dto/account.dto.js';
 import { HttpStatus, Injectable, Optional } from '@nestjs/common';
 import { CustomerNotifier, type CustomerEvent, type CustomerEventKind } from '../notifications/customer-notifier.service.js';
@@ -403,14 +404,23 @@ export class BookingsService {
 
   /** W2-F4: `scope` = the caller's branch scope (undefined / 'ALL' = every branch). */
   async list(query: AdminBookingQueryDto, scope?: BranchScope): Promise<AdminBookingDto[]> {
+    const rows = await this.prisma.booking.findMany({ where: this.adminWhere(query, scope), orderBy: [{ startsAt: 'asc' }, { id: 'asc' }], ...pageArgs(query) });
+    return this.toAdminDtos(rows);
+  }
+
+  /** Total rows matching the same filters as `list` (for paging). */
+  count(query: AdminBookingQueryDto, scope?: BranchScope): Promise<number> {
+    return this.prisma.booking.count({ where: this.adminWhere(query, scope) });
+  }
+
+  private adminWhere(query: AdminBookingQueryDto, scope?: BranchScope): Prisma.BookingWhereInput {
     const term = query.q?.trim();
     const date = query.date
       ? toDbDate(query.date)
       : query.from || query.to
         ? { ...(query.from ? { gte: toDbDate(query.from) } : {}), ...(query.to ? { lte: toDbDate(query.to) } : {}) }
         : undefined;
-    const rows = await this.prisma.booking.findMany({
-      where: {
+    return {
         status: query.status,
         branchId: scopedBranchFilter(scope, query.branchId),
         date,
@@ -421,11 +431,7 @@ export class BookingsService {
         ...(term
           ? { customer: { OR: [{ name: { contains: term, mode: 'insensitive' } }, { email: { contains: term, mode: 'insensitive' } }, { phone: { contains: term } }] } }
           : {}),
-      },
-      orderBy: { startsAt: 'asc' },
-      take: 200,
-    });
-    return this.toAdminDtos(rows);
+    };
   }
 
   private async toAdminDtos(rows: Booking[]): Promise<AdminBookingDto[]> {

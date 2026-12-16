@@ -1,4 +1,6 @@
-import { Body, Controller, Get, HttpCode, Param, Post, Query } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Param, Post, Query, Res } from '@nestjs/common';
+import type { Response } from 'express';
+import { setTotal } from '../common/paging.js';
 import { ApiConflictResponse, ApiCreatedResponse, ApiOkResponse, ApiTags } from '@nestjs/swagger';
 import { CurrentUser, Roles, type AuthUser } from '../auth/auth.decorators.js';
 import { ApiAuthErrors, ApiNotFoundError, ApiValidationError, ErrorResponseDto } from '../common/swagger.js';
@@ -42,8 +44,10 @@ export class PaymentsController {
   @Permissions('payments:read')
   @Get()
   @ApiOkResponse({ type: [AdminPaymentDto] })
-  list(@Query() query: AdminPaymentQueryDto): Promise<AdminPaymentDto[]> {
-    return this.payments.list(query);
+  async list(@Query() query: AdminPaymentQueryDto, @Res({ passthrough: true }) res: Response): Promise<AdminPaymentDto[]> {
+    const [rows, total] = await Promise.all([this.payments.list(query), this.payments.count(query)]);
+    setTotal(res, total);
+    return rows;
   }
 
   @Permissions('payments:read')

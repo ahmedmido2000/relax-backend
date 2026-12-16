@@ -1,4 +1,5 @@
 import { HttpStatus, Injectable, Optional } from '@nestjs/common';
+import { pageArgs } from '../common/paging.js';
 import { CustomerNotifier, type CustomerEvent, type CustomerEventKind } from '../notifications/customer-notifier.service.js';
 import { fromDbDate } from '../staff/staff-rules.js';
 import { AuditService } from '../audit/audit.service.js';
@@ -187,11 +188,15 @@ export class PaymentsService {
 
   // ───────────── Admin ─────────────
 
+  count(query: AdminPaymentQueryDto): Promise<number> {
+    return this.prisma.payment.count({ where: { status: query.status, method: query.method, bookingId: query.bookingId } });
+  }
+
   async list(query: AdminPaymentQueryDto): Promise<AdminPaymentDto[]> {
     const rows = await this.prisma.payment.findMany({
       where: { status: query.status, method: query.method, bookingId: query.bookingId },
-      orderBy: { createdAt: 'asc' },
-      take: 200,
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+      ...pageArgs(query),
     });
     const bookings = await this.prisma.booking.findMany({ where: { id: { in: [...new Set(rows.map((r) => r.bookingId))] } } });
     const contacts = await this.customerContacts(rows.map((r) => r.customerId));

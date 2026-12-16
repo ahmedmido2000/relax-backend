@@ -308,18 +308,21 @@ await check('deny by default: an ADMIN-only route without @Permissions is for fu
 
 // ───────────── Branch scope (d, e) ─────────────
 
+/** Stand-in for the Express response (list routes set the X-Total-Count header). */
+const noRes = { setHeader: () => undefined } as unknown as import('express').Response;
+
 await check('d. BRANCH_MANAGER sees only its branch: bookings list/get and staff list (staff without a branch hidden)', async () => {
   const w = world();
   const bm = await enter(w, BookingsController, 'list', admin('adm-bm'));
   assert.deepEqual(branchScope(bm.access, 'bookings:read'), ['br-a']);
-  assert.deepEqual(ids(await w.bookings.list(bm, {})), ['bk-a']);
-  assert.deepEqual(ids(await w.bookings.list(bm, { branchId: 'br-b' })), [], 'asking for another branch returns nothing');
+  assert.deepEqual(ids(await w.bookings.list(bm, {}, noRes)), ['bk-a']);
+  assert.deepEqual(ids(await w.bookings.list(bm, { branchId: 'br-b' }, noRes)), [], 'asking for another branch returns nothing');
   assert.equal((await w.bookings.get(bm, 'bk-a')).id, 'bk-a');
   await rejects(w.bookings.get(bm, 'bk-b'), 'BRANCH_SCOPE_FORBIDDEN', 403);
   const root = await enter(w, BookingsController, 'list', admin('adm-root'));
-  assert.deepEqual(ids(await w.bookings.list(root, {})), ['bk-a', 'bk-b'], 'legacy admin: all branches');
+  assert.deepEqual(ids(await w.bookings.list(root, {}, noRes)), ['bk-a', 'bk-b'], 'legacy admin: all branches');
   const cs = await enter(w, BookingsController, 'list', admin('adm-cs'));
-  assert.deepEqual(ids(await w.bookings.list(cs, {})), ['bk-a', 'bk-b'], 'role without a branch: all branches');
+  assert.deepEqual(ids(await w.bookings.list(cs, {}, noRes)), ['bk-a', 'bk-b'], 'role without a branch: all branches');
   const bmStaff = await enter(w, StaffController, 'list', admin('adm-bm'));
   assert.deepEqual(ids(await w.staffCtl.list(bmStaff, {})), ['st-a']);
   assert.deepEqual(ids(await w.staffCtl.list(root, {})), ['st-a', 'st-b', 'st-none']);
