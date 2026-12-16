@@ -93,11 +93,21 @@ export class AuditService {
     entityType?: string;
     entityId?: string;
     actorUserId?: string;
+    action?: string;
+    from?: string;
+    to?: string;
     take?: number;
     before?: string;
   }): Promise<AuditLogDto[]> {
+    // Riyadh local dates (UTC+3, no DST) -> instants.
+    const createdAt = query.from || query.to
+      ? {
+          ...(query.from ? { gte: new Date(`${query.from}T00:00:00+03:00`) } : {}),
+          ...(query.to ? { lt: new Date(new Date(`${query.to}T00:00:00+03:00`).getTime() + 86_400_000) } : {}),
+        }
+      : undefined;
     const rows = await this.prisma.auditLog.findMany({
-      where: { entityType: query.entityType, entityId: query.entityId, actorUserId: query.actorUserId },
+      where: { entityType: query.entityType, entityId: query.entityId, actorUserId: query.actorUserId, action: query.action, createdAt },
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       take: query.take ?? 50,
       ...(query.before ? { cursor: { id: query.before }, skip: 1 } : {}),
