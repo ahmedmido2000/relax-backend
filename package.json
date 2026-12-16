@@ -34,7 +34,8 @@
     "test:gift-cards": "tsx scripts/gift-cards.test.ts",
     "test:site": "node --env-file=.env scripts/site.e2e.mjs",
     "test:dashboard": "node --env-file=.env scripts/dashboard.e2e.mjs",
-    "jobs": "node --env-file=.env scripts/run-jobs.mjs"
+    "jobs": "node --env-file=.env scripts/run-jobs.mjs",
+    "db:backup": "node --env-file=.env scripts/db-backup.mjs"
   },
   "dependencies": {
     "@nestjs/common": "^12.5.1",

@@ -59,7 +59,7 @@ async function main(): Promise<void> {
     const existing = await prisma.user.findUnique({ where: { email } });
     if (!existing) {
       await prisma.user.create({
-        data: { email, name: 'ليان السديري', role: 'ADMIN', passwordHash: await argon2.hash(password) },
+        data: { email, name: process.env.SEED_ADMIN_NAME?.trim() || 'مدير النظام', role: 'ADMIN', passwordHash: await argon2.hash(password) },
       });
       console.log(`[seed] created admin ${email}`);
     }
@@ -228,7 +228,10 @@ async function seedPackages(): Promise<void> {
     `[seed] service_packages=${await prisma.servicePackage.count()} package_items=${await prisma.servicePackageItem.count()}`,
   );
 
-  await seedStaff();
+  // Demo specialists (made-up names and phones) are for development only: a production seed skips them unless
+  // SEED_DEMO_STAFF=true; real staff are added from the dashboard.
+  if (process.env.NODE_ENV !== 'production' || process.env.SEED_DEMO_STAFF === 'true') await seedStaff();
+  else console.log('[seed] production: demo staff skipped (set SEED_DEMO_STAFF=true to include them)');
 }
 
 // ───────────── W2: staff profiles ─────────────
