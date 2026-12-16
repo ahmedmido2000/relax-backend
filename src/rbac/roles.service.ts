@@ -1,6 +1,7 @@
 import { HttpStatus, Injectable } from '@nestjs/common';
 import { AuditService } from '../audit/audit.service.js';
 import type { AuthUser } from '../auth/auth.decorators.js';
+import { hashPassword } from '../auth/password-policy.js';
 import { AppException } from '../common/app.exception.js';
 import { ErrorCode } from '../common/error-codes.js';
 import { Prisma, type RoleAssignment } from '../generated/prisma/client.js';
@@ -9,6 +10,7 @@ import type {
   AdminUserDto,
   AdminUsersQueryDto,
   AssignRoleDto,
+  CreateAdminUserDto,
   MyPermissionsDto,
   PermissionGroupDto,
   RoleAssignmentDto,
@@ -174,12 +176,83 @@ export class RolesService {
         role: 'ADMIN',
         ...(term ? { OR: [{ name: { contains: term, mode: 'insensitive' } }, { email: { contains: term, mode: 'insensitive' } }] } : {}),
       },
-      select: { id: true, name: true, email: true, role: true, active: true, createdAt: true },
+      select: adminUserSelect,
       orderBy: [{ name: 'asc' }, { id: 'asc' }],
       skip: (page - 1) * limit,
       take: limit,
     });
-    return rows.map((u) => ({ id: u.id, name: u.name, email: u.email ?? null, role: 'ADMIN', active: u.active, createdAt: u.createdAt.toISOString() }));
+    return rows.map(toAdminUserDto);
+  }
+
+  // ───────────── Team member accounts ─────────────
+
+  /** New ADMIN account with one role; the temporary password is stored as a hash and must be changed at first sign-in. */
+  async createAdmin(actor: AuthUser, dto: CreateAdminUserDto): Promise<AdminUserDto> {
+    const passwordHash = await hashPassword(dto.temporaryPassword);
+    const branchId = dto.branchId ?? null;
+    const user = await this.prisma.$transaction(async (tx) => {
+      await lock(tx);
+      if (await tx.user.count({ where: { email: dto.email } })) throw new AppException(ErrorCode.EMAIL_TAKEN, HttpStatus.CONFLICT);
+      const role = await tx.role.findUnique({ where: { id: dto.roleId } });
+      if (!role) throw new AppException(ErrorCode.ROLE_NOT_FOUND, HttpStatus.NOT_FOUND);
+      await this.checkBranchRule(tx, role.key, branchId);
+      const created = await tx.user.create({
+        data: { name: dto.name, email: dto.email, role: 'ADMIN', passwordHash, mustChangePassword: true, active: true },
+        select: adminUserSelect,
+      });
+      // Always created with a role, so a new member never becomes a legacy (unassigned) full administrator.
+      await tx.roleAssignment.create({ data: { userId: created.id, roleId: role.id, branchId, assignedByUserId: actor.id } });
+      await this.audit.record(tx, {
+        actorUserId: actor.id,
+        action: 'ADMIN_ACCOUNT_CREATED',
+        entityType: 'USER',
+        entityId: created.id,
+        after: { email: created.email, roleKey: role.key, branchId, mustChangePassword: true },
+      });
+      return created;
+    });
+    return toAdminUserDto(user);
+  }
+
+  /** Deactivate (sessions revoked) or reactivate a team member. Not your own account, and never the last full administrator. */
+  async setAdminActive(actor: AuthUser, userId: string, active: boolean): Promise<AdminUserDto> {
+    if (userId === actor.id) throw new AppException(ErrorCode.ADMIN_SELF_CHANGE, HttpStatus.CONFLICT);
+    const user = await this.prisma.$transaction(async (tx) => {
+      await lock(tx);
+      await this.adminUser(tx, userId);
+      const before = await tx.user.findUniqueOrThrow({ where: { id: userId }, select: adminUserSelect });
+      if (before.active === active) return before;
+      // Deactivating: check as if the account had no full access left (an inactive account never counts).
+      if (!active) await this.assertFullAdminRemains(tx, { userId, after: [{ roleKey: '', branchId: '' }] });
+      const changed = await tx.user.update({ where: { id: userId }, data: { active, tokenVersion: { increment: 1 } }, select: adminUserSelect });
+      await this.audit.record(tx, {
+        actorUserId: actor.id,
+        action: active ? 'ADMIN_ACCOUNT_REACTIVATED' : 'ADMIN_ACCOUNT_DEACTIVATED',
+        entityType: 'USER',
+        entityId: userId,
+        before: { active: before.active },
+        after: { active },
+      });
+      return changed;
+    });
+    return toAdminUserDto(user);
+  }
+
+  /** New temporary password for a team member; every session of the account is revoked. Your own: use change-password. */
+  async resetAdminPassword(actor: AuthUser, userId: string, temporaryPassword: string): Promise<AdminUserDto> {
+    if (userId === actor.id) throw new AppException(ErrorCode.ADMIN_SELF_CHANGE, HttpStatus.CONFLICT);
+    const passwordHash = await hashPassword(temporaryPassword);
+    const user = await this.prisma.$transaction(async (tx) => {
+      await this.adminUser(tx, userId);
+      const changed = await tx.user.update({
+        where: { id: userId },
+        data: { passwordHash, mustChangePassword: true, tokenVersion: { increment: 1 } },
+        select: adminUserSelect,
+      });
+      await this.audit.record(tx, { actorUserId: actor.id, action: 'ADMIN_PASSWORD_RESET', entityType: 'USER', entityId: userId, after: { mustChangePassword: true } });
+      return changed;
+    });
+    return toAdminUserDto(user);
   }
 
   /**
@@ -263,6 +336,15 @@ export class RolesService {
       createdAt: r.createdAt.toISOString(),
     }));
   }
+}
+
+const adminUserSelect = { id: true, name: true, email: true, active: true, mustChangePassword: true, lastLoginAt: true, createdAt: true } as const;
+
+function toAdminUserDto(u: { id: string; name: string; email: string | null; active: boolean; mustChangePassword: boolean; lastLoginAt: Date | null; createdAt: Date }): AdminUserDto {
+  return {
+    id: u.id, name: u.name, email: u.email ?? null, role: 'ADMIN', active: u.active, mustChangePassword: u.mustChangePassword,
+    lastLoginAt: u.lastLoginAt?.toISOString() ?? null, createdAt: u.createdAt.toISOString(),
+  };
 }
 
 const lock = (tx: Tx) => tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('relax:rbac'))`;

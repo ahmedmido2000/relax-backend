@@ -243,7 +243,7 @@ await check('a/j. every ADMIN route has @Permissions, and a legacy admin (no ass
       assert.equal(await w.guard.canActivate(ctx(cls, m, admin('adm-root'))), true, `${name}.${m}`);
     }
   }
-  assert.equal(adminRoutes, 98, '70 annotated F1–F7/W2 routes + 6 role routes + GET /users + 3 blocked-period routes + 7 site routes + 11 dashboard routes (bookings 2, customers 5, reviews 1, content 1, reports 2)');
+  assert.equal(adminRoutes, 101, '3 team-member routes (create, activate, reset password) + 70 annotated F1–F7/W2 routes + 6 role routes + GET /users + 3 blocked-period routes + 7 site routes + 11 dashboard routes (bookings 2, customers 5, reviews 1, content 1, reports 2)');
 });
 
 await check('b. ACCOUNTANT: payments confirm/reject and commission payouts allowed; staff:update, roles and reviews denied', async () => {
@@ -453,7 +453,7 @@ await check('a. GET /users?role=ADMIN: ADMIN accounts only, no secrets, sorted b
   const all = await w.roles.listAdmins({});
   assert.deepEqual(all.map((u) => u.id).sort(), ['adm-2', 'adm-acc', 'adm-bm', 'adm-cs', 'adm-multi', 'adm-root']);
   assert.ok(all.every((u) => u.role === 'ADMIN'));
-  assert.deepEqual(Object.keys(all[0]!).sort(), ['active', 'createdAt', 'email', 'id', 'name', 'role']);
+  assert.deepEqual(Object.keys(all[0]!).sort(), ['active', 'createdAt', 'email', 'id', 'lastLoginAt', 'mustChangePassword', 'name', 'role']);
   assert.ok(!JSON.stringify(all).includes('argon2-hash') && !JSON.stringify(all).includes('tokenVersion'), 'no secrets');
   const names = all.map((u) => u.name);
   assert.deepEqual(names, [...names].sort(), 'sorted by name');
@@ -529,6 +529,36 @@ await check('h/i. /me/permissions as STAFF or CLIENT: empty (no 403); the route 
   for (const u of [{ id: 'usr-staff', role: 'STAFF' }, { id: 'cust-1', role: 'CLIENT' }, admin('adm-cs')] as AuthUser[]) {
     assert.equal(await w.guard.canActivate(ctx(MyPermissionsController, 'get', u)), true, u.id);
   }
+});
+
+await check('team members: create with one role and a temporary password; no self change; the last full administrator stays active', async () => {
+  const w = world();
+  const root = admin('adm-root');
+  const created = await w.roles.createAdmin(root, {
+    name: 'محاسبة جديدة', email: 'new.acc@relax.test', roleId: roleSeedId('ACCOUNTANT'), branchId: null, temporaryPassword: 'Temp-Pass-2026',
+  });
+  assert.equal(created.mustChangePassword, true);
+  const row = w.db.tables.user!.find((u) => u.id === created.id)!;
+  assert.equal(row.role, 'ADMIN');
+  assert.ok(typeof row.passwordHash === 'string' && !String(row.passwordHash).includes('Temp-Pass-2026'), 'only a hash is stored');
+  assert.equal((await w.roles.listUserRoles(created.id)).legacyFullAccess, false, 'a new member is never a full administrator by accident');
+  assert.ok(w.db.tables.auditLog!.some((a) => a.action === 'ADMIN_ACCOUNT_CREATED' && a.entityId === created.id));
+  await rejects(w.roles.createAdmin(root, { name: 'x y', email: 'new.acc@relax.test', roleId: roleSeedId('ACCOUNTANT'), branchId: null, temporaryPassword: 'Temp-Pass-2026' }), 'EMAIL_TAKEN', 409);
+  await rejects(w.roles.createAdmin(root, { name: 'x y', email: 'bm@relax.test', roleId: roleSeedId('BRANCH_MANAGER'), branchId: null, temporaryPassword: 'Temp-Pass-2026' }), 'ROLE_BRANCH_REQUIRED', 400);
+
+  await rejects(w.roles.setAdminActive(root, 'adm-root', false), 'ADMIN_SELF_CHANGE', 409);
+  await rejects(w.roles.resetAdminPassword(root, 'adm-root', 'Temp-Pass-2026'), 'ADMIN_SELF_CHANGE', 409);
+  await rejects(w.roles.setAdminActive(root, 'usr-staff', false), 'USER_NOT_ADMIN', 409);
+
+  const tv = Number(w.db.tables.user!.find((u) => u.id === 'adm-2')!.tokenVersion ?? 0);
+  assert.equal((await w.roles.setAdminActive(root, 'adm-2', false)).active, false);
+  assert.equal(Number(w.db.tables.user!.find((u) => u.id === 'adm-2')!.tokenVersion), tv + 1, 'sessions revoked');
+  // adm-root is now the only active full administrator: another admin cannot switch it off.
+  await rejects(w.roles.setAdminActive(admin('adm-acc'), 'adm-root', false), 'ROLE_LAST_SYSTEM_ADMIN', 409);
+  assert.equal((await w.roles.setAdminActive(root, 'adm-2', true)).active, true);
+
+  const reset = await w.roles.resetAdminPassword(root, 'adm-acc', 'Other-Pass-2026');
+  assert.equal(reset.mustChangePassword, true);
 });
 
 console.log(`\n${passed} checks passed`);

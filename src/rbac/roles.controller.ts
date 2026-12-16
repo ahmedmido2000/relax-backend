@@ -6,6 +6,9 @@ import {
   AdminUserDto,
   AdminUsersQueryDto,
   AssignRoleDto,
+  CreateAdminUserDto,
+  ResetAdminPasswordDto,
+  SetAdminActiveDto,
   MyPermissionsDto,
   PermissionGroupDto,
   RoleAssignmentDto,
@@ -105,6 +108,38 @@ export class AdminUsersController {
   @ApiValidationError()
   list(@Query() query: AdminUsersQueryDto): Promise<AdminUserDto[]> {
     return this.roles.listAdmins(query);
+  }
+
+  /** New team member (ADMIN account) with one role and a temporary password. */
+  @Permissions('roles:assign')
+  @Post()
+  @ApiCreatedResponse({ type: AdminUserDto })
+  @ApiValidationError()
+  @ApiConflictResponse({ type: ErrorResponseDto, description: 'EMAIL_TAKEN' })
+  create(@CurrentUser() actor: AuthUser, @Body() dto: CreateAdminUserDto): Promise<AdminUserDto> {
+    return this.roles.createAdmin(actor, dto);
+  }
+
+  /** Deactivate or reactivate a team member (not yourself, not the last full administrator). */
+  @Permissions('roles:assign')
+  @Patch(':userId')
+  @ApiOkResponse({ type: AdminUserDto })
+  @ApiValidationError()
+  @ApiNotFoundError('USER_NOT_FOUND')
+  @ApiConflictResponse({ type: ErrorResponseDto, description: 'ADMIN_SELF_CHANGE | ROLE_LAST_SYSTEM_ADMIN' })
+  setActive(@CurrentUser() actor: AuthUser, @Param('userId') userId: string, @Body() dto: SetAdminActiveDto): Promise<AdminUserDto> {
+    return this.roles.setAdminActive(actor, userId, dto.active);
+  }
+
+  /** New temporary password for a team member; their sessions end. */
+  @Permissions('roles:assign')
+  @Post(':userId/reset-password')
+  @ApiOkResponse({ type: AdminUserDto })
+  @ApiValidationError()
+  @ApiNotFoundError('USER_NOT_FOUND')
+  @ApiConflictResponse({ type: ErrorResponseDto, description: 'ADMIN_SELF_CHANGE' })
+  resetPassword(@CurrentUser() actor: AuthUser, @Param('userId') userId: string, @Body() dto: ResetAdminPasswordDto): Promise<AdminUserDto> {
+    return this.roles.resetAdminPassword(actor, userId, dto.temporaryPassword);
   }
 }
 
