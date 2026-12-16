@@ -12,9 +12,12 @@ export class NotificationQueryDto {
   @IsOptional() @Transform(({ value }) => value === true || value === 'true') @IsBoolean() unreadOnly?: boolean;
 }
 
-/** W2: a staff member's own in-app notifications. Every query is scoped to the caller's user id. */
+/**
+ * W2: a staff member's own in-app notifications; admins read theirs here too (new booking alerts, 2026-12-16).
+ * Every query is scoped to the caller's user id.
+ */
 @ApiTags('me')
-@Roles('STAFF')
+@Roles('STAFF', 'ADMIN')
 @ApiAuthErrors()
 @Controller('me/notifications')
 export class NotificationsController {

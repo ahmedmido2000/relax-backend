@@ -2,6 +2,7 @@ import { AccountService } from '../account/account.service.js';
 import { pageArgs } from '../common/paging.js';
 import type { AddressDto } from '../account/dto/account.dto.js';
 import { HttpStatus, Injectable, Optional } from '@nestjs/common';
+import { AdminNotifier } from '../notifications/admin-notifier.service.js';
 import { CustomerNotifier, type CustomerEvent, type CustomerEventKind } from '../notifications/customer-notifier.service.js';
 import { AuditService } from '../audit/audit.service.js';
 import type { AuthUser } from '../auth/auth.decorators.js';
@@ -85,6 +86,8 @@ export class BookingsService {
     @Optional() private readonly notifier?: CustomerNotifier,
     /** Site: saved addresses (optional for unit tests). */
     @Optional() private readonly account?: AccountService,
+    /** New website booking alerts for the team (optional for unit tests). */
+    @Optional() private readonly adminNotifier?: AdminNotifier,
   ) {}
 
   /** Catalog data for a request (prices from the current catalog; the client never sends amounts). */
@@ -292,6 +295,7 @@ export class BookingsService {
           },
         });
         await this.notifier?.record(tx, bookingEvent(opts.confirm ? 'BOOKING_CONFIRMED' : 'BOOKING_CREATED', created));
+        if (!opts.createdByUserId) await this.adminNotifier?.record(tx, bookingEvent('BOOKING_CREATED', created));
         return created;
       }
       throw slotUnavailable();
@@ -301,6 +305,7 @@ export class BookingsService {
       throw err;
     }
     await this.notifier?.email(bookingEvent(opts.confirm ? 'BOOKING_CONFIRMED' : 'BOOKING_CREATED', booking)); // P7: only after the commit
+    if (!opts.createdByUserId) await this.adminNotifier?.email(bookingEvent('BOOKING_CREATED', booking));
     return toCustomerDto(await this.withAddons(this.prisma, booking));
   }
 

@@ -215,7 +215,12 @@ ok('reminder: a second run does not send it again', sentAt2?.getTime() === sentA
 await db.query(`UPDATE bookings SET status='PENDING', starts_at = now() - interval '1 hour' WHERE id = $1`, [jobId]);
 await runJobs(`Bearer ${process.env.CRON_SECRET}`);
 const expiredRow = (await db.query('SELECT status, cancellation_reason, cancelled_by_user_id FROM bookings WHERE id = $1', [jobId])).rows[0];
-ok('expiry: past-start PENDING booking cancelled by the system', expiredRow?.status === 'CANCELLED' && !!expiredRow?.cancellation_reason && expiredRow?.cancelled_by_user_id === null, expiredRow?.status);
+// Decision 2026-12-16: unconfirmed bookings wait for the team; past-start cancelling is opt-in (PENDING_CANCEL_AFTER_START=true).
+if (process.env.PENDING_CANCEL_AFTER_START === 'true') {
+  ok('expiry: past-start PENDING booking cancelled by the system', expiredRow?.status === 'CANCELLED' && !!expiredRow?.cancellation_reason && expiredRow?.cancelled_by_user_id === null, expiredRow?.status);
+} else {
+  ok('expiry: past-start PENDING booking stays PENDING (team decides)', expiredRow?.status === 'PENDING', expiredRow?.status);
+}
 
 // Clean-up: cancel what is still active.
 for (const id of created) await admin('PATCH', `/bookings/${id}/status`, { status: 'CANCELLED', reason: 'تنظيف الاختبار' });

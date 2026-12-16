@@ -14,6 +14,8 @@ Short, practical list for putting the API on a real server. Hosting is not chose
 | `CRON_SECRET` | recommended | 16+ random characters. Without it booking expiry and reminders never run. |
 | `MAIL_PROVIDER`, `RESEND_API_KEY`, `MAIL_FROM` | recommended | Without a real provider, emails (verification, password reset, booking updates) are not delivered. |
 | `PENDING_TTL_HOURS` | optional | Cancel unconfirmed bookings after this many hours (business decision, see PENDING-DECISIONS.md). |
+| `PENDING_CANCEL_AFTER_START` | optional | `true` cancels unconfirmed bookings once their time has passed. Off by default (decision 2026-12-16) |
+| `ADMIN_NOTIFY_EMAILS` | optional | Comma-separated addresses emailed on each new website booking. Unset: every active admin with an email |
 | `UPLOADS_DIR` | optional | Local folder for uploaded images. On serverless hosting use object storage instead. |
 | `TRUST_PROXY_HOPS` | depends | Number of reverse proxies in front of the API (for rate limiting by real IP). |
 | `SEED_ADMIN_*` | first deploy only | Remove `SEED_ADMIN_PASSWORD` after the first seed (the API warns while it is set). |
@@ -42,7 +44,9 @@ The API logs a warning at startup for each recommended value that is missing.
   Vercel's free plan allows one run per day only; hourly needs a paid plan (or any external cron service hitting the
   same URL with the same header).
 - Manual run: `npm run jobs`.
-- What it does: cancels PENDING bookings whose start time has passed (and, with `PENDING_TTL_HOURS`, older ones);
+- What it does: by default it cancels nothing (unconfirmed bookings wait for the team); with
+  `PENDING_CANCEL_AFTER_START=true` it cancels PENDING bookings whose start time has passed, and with `PENDING_TTL_HOURS`
+  older ones;
   sends one reminder per confirmed booking in the next 24 hours.
 
 ## 5. Security already in place

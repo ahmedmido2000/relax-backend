@@ -25,8 +25,10 @@ export interface JobsResult {
 /**
  * Scheduled maintenance (called by the cron route, see JobsController and `npm run jobs`). Idempotent: running it twice
  * changes nothing the second time.
- * - PENDING bookings whose start time has passed are cancelled (a slot that was never confirmed).
- * - With PENDING_TTL_HOURS set, PENDING bookings older than that are cancelled too (off by default: business decision).
+ * - PENDING bookings are never cancelled by default: the client confirms, reschedules or cancels each one herself
+ *   (decision 2026-12-16, an unconfirmed request simply stays unconfirmed). Two opt-in rules remain:
+ *   PENDING_CANCEL_AFTER_START=true cancels those whose start time has passed, and PENDING_TTL_HOURS=<n> those older
+ *   than n hours.
  * - CONFIRMED bookings starting within 24 h get one reminder (customer in-app + email, staff in-app).
  */
 @Injectable()
@@ -56,8 +58,13 @@ export class JobsService {
     return result;
   }
 
+  /** PENDING_CANCEL_AFTER_START: 'true' turns on cancelling unconfirmed bookings whose time has passed (off by default). */
+  cancelAfterStart(): boolean {
+    return this.config.get<string>('PENDING_CANCEL_AFTER_START') === 'true';
+  }
+
   async expirePending(now: Date = new Date()): Promise<JobsResult['expired']> {
-    const pastStart = await this.prisma.booking.findMany({
+    const pastStart = !this.cancelAfterStart() ? [] : await this.prisma.booking.findMany({
       where: { status: 'PENDING', startsAt: { lte: now } },
       select: { id: true },
       orderBy: { startsAt: 'asc' },

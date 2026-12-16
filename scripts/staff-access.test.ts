@@ -69,9 +69,10 @@ await check('staff, holidays and audit routes are ADMIN-only; none is public (no
   }
 });
 await check('self-service routes are STAFF-only, read-only (GET) for profile/schedule, never public', () => {
-  for (const cls of [MeStaffController, NotificationsController]) {
+  // /me/notifications is also open to ADMIN (each user's own alerts, e.g. new bookings); never to CLIENT or anonymous.
+  for (const [cls, roles] of [[MeStaffController, ['STAFF']], [NotificationsController, ['STAFF', 'ADMIN']]] as const) {
     for (const h of handlersOf(cls)) {
-      assert.deepEqual(meta(ROLES_KEY, cls, h), ['STAFF'], `${cls.name}.${h}`);
+      assert.deepEqual(meta(ROLES_KEY, cls, h), roles, `${cls.name}.${h}`);
       assert.ok(!meta(IS_PUBLIC_KEY, cls, h));
     }
   }

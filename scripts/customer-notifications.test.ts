@@ -291,10 +291,10 @@ await check('read state: unread count, mark one, mark all', async () => {
   assert.equal((await controller.list(alice, { unreadOnly: true })).length, 0);
 });
 
-await check('routes: customer notifications are CLIENT-only; staff /me/notifications stays STAFF-only', () => {
+await check('routes: customer notifications are CLIENT-only; /me/notifications is STAFF and ADMIN (own alerts) only', () => {
   const r = new Reflector();
   assert.deepEqual(r.get(ROLES_KEY, CustomerNotificationsController), ['CLIENT']);
-  assert.deepEqual(r.get(ROLES_KEY, NotificationsController), ['STAFF']);
+  assert.deepEqual(r.get(ROLES_KEY, NotificationsController), ['STAFF', 'ADMIN']);
 });
 
 console.log(`\n${passed} checks passed`);
