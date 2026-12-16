@@ -1,4 +1,6 @@
-import { Body, Controller, Get, HttpCode, Post, Res } from '@nestjs/common';
+import { Body, Controller, Get, Headers, HttpCode, Post, Res } from '@nestjs/common';
+import { LANG_HEADER } from '../common/locale.interceptor.js';
+import { localeFromHeader } from '../common/locale.js';
 import { JwtService } from '@nestjs/jwt';
 import type { Response } from 'express';
 import { ApiForbiddenResponse, ApiOkResponse, ApiTags, ApiUnauthorizedResponse } from '@nestjs/swagger';
@@ -36,8 +38,8 @@ export class AuthController {
   @ApiUnauthorizedResponse({ type: ErrorResponseDto, description: 'AUTH_INVALID_CREDENTIALS' })
   @ApiForbiddenResponse({ type: ErrorResponseDto, description: 'AUTH_ACCOUNT_DISABLED' })
   @ApiRateLimitError()
-  async login(@Body() dto: LoginDto, @Res({ passthrough: true }) res: Response): Promise<SessionResponseDto> {
-    return this.toSession(res, await this.auth.login(dto.email, dto.password));
+  async login(@Body() dto: LoginDto, @Res({ passthrough: true }) res: Response, @Headers(LANG_HEADER) lang?: string): Promise<SessionResponseDto> {
+    return this.toSession(res, await this.auth.login(dto.email, dto.password, localeFromHeader(lang)));
   }
 
   /** Clears the session cookie. Public, so an expired session can still sign out cleanly. */

@@ -9,6 +9,9 @@ export interface NotificationInput {
   type: string;
   titleAr: string;
   bodyAr: string;
+  /** English copy; English pages show it in place of the Arabic (LocaleInterceptor). */
+  titleEn?: string | null;
+  bodyEn?: string | null;
   data?: Record<string, unknown>;
 }
 
@@ -17,6 +20,8 @@ export interface NotificationDto {
   type: string;
   titleAr: string;
   bodyAr: string;
+  titleEn: string | null;
+  bodyEn: string | null;
   data: unknown;
   read: boolean;
   readAt: string | null;
@@ -43,6 +48,8 @@ export class NotificationsService {
         type: n.type,
         titleAr: n.titleAr,
         bodyAr: n.bodyAr,
+        titleEn: n.titleEn ?? null,
+        bodyEn: n.bodyEn ?? null,
         data: n.data as Prisma.InputJsonValue | undefined,
       })),
     });
@@ -82,6 +89,8 @@ function toNotificationDto(n: {
   type: string;
   titleAr: string;
   bodyAr: string;
+  titleEn: string | null;
+  bodyEn: string | null;
   data: unknown;
   readAt: Date | null;
   createdAt: Date;
@@ -91,6 +100,8 @@ function toNotificationDto(n: {
     type: n.type,
     titleAr: n.titleAr,
     bodyAr: n.bodyAr,
+    titleEn: n.titleEn ?? null,
+    bodyEn: n.bodyEn ?? null,
     data: n.data ?? null,
     read: n.readAt !== null,
     readAt: n.readAt?.toISOString() ?? null,

@@ -1,4 +1,6 @@
-import { Body, Controller, HttpCode, Post } from '@nestjs/common';
+import { Body, Controller, Headers, HttpCode, Post } from '@nestjs/common';
+import { LANG_HEADER } from '../common/locale.interceptor.js';
+import { localeFromHeader } from '../common/locale.js';
 import { ApiAcceptedResponse, ApiBadRequestResponse, ApiOkResponse, ApiTags } from '@nestjs/swagger';
 import { LoginRateLimit } from '../common/rate-limit.js';
 import { ApiRateLimitError, ApiValidationError, ErrorResponseDto } from '../common/swagger.js';
@@ -24,8 +26,8 @@ export class CustomerAuthController {
   @ApiAcceptedResponse({ type: AcceptedResponseDto, description: 'Same answer for new and existing emails' })
   @ApiValidationError()
   @ApiRateLimitError()
-  async register(@Body() dto: RegisterCustomerDto): Promise<AcceptedResponseDto> {
-    await this.customers.register(dto.name, dto.email, dto.password);
+  async register(@Body() dto: RegisterCustomerDto, @Headers(LANG_HEADER) lang?: string): Promise<AcceptedResponseDto> {
+    await this.customers.register(dto.name, dto.email, dto.password, localeFromHeader(lang));
     return ACCEPTED;
   }
 

@@ -13,6 +13,8 @@ export interface AccountEmail {
   recipientName: string;
   token: string;
   expiresAt: Date;
+  /** Customer language; Arabic when missing. */
+  locale?: 'ar' | 'en';
 }
 
 /**
@@ -25,6 +27,8 @@ export interface NotificationEmail {
   recipientName: string;
   subject: string;
   lines: string[];
+  /** Customer language; Arabic when missing. */
+  locale?: 'ar' | 'en';
 }
 
 export interface MailProvider {

@@ -37,6 +37,8 @@ model User {
   /// P2: when a CLIENT proved ownership of their email (verification link). Null = unverified; admin/staff are unaffected.
   emailVerifiedAt    DateTime? @map("email_verified_at") @db.Timestamptz(3)
   lastLoginAt        DateTime? @map("last_login_at") @db.Timestamptz(3)
+  /// Language for the customer's emails and notifications ("ar" | "en"), taken from the site language at sign-up and sign-in.
+  locale             String    @default("ar") @db.VarChar(2)
   createdAt          DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt          DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
 
@@ -451,6 +453,8 @@ model Notification {
   type      String
   titleAr   String    @map("title_ar")
   bodyAr    String    @map("body_ar")
+  titleEn   String?   @map("title_en")
+  bodyEn    String?   @map("body_en")
   data      Json?
   readAt    DateTime? @map("read_at") @db.Timestamptz(3)
   createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)

@@ -1,3 +1,4 @@
+import type { Locale } from '../common/locale.js';
 import { HttpStatus, Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
@@ -24,7 +25,8 @@ export class AuthService {
     private readonly audit: AuditService,
   ) {}
 
-  async login(email: string, password: string): Promise<LoginResponseDto> {
+  /** `locale`: the site language the customer signed in from; kept for their emails and notifications. */
+  async login(email: string, password: string, locale: Locale = 'ar'): Promise<LoginResponseDto> {
     const user = await this.prisma.user.findUnique({ where: { email } });
     const hash = user?.passwordHash ?? (await this.dummyHash);
     const valid = await argon2.verify(hash, password).catch(() => false);
@@ -38,7 +40,7 @@ export class AuthService {
     if (user.role === 'CLIENT' && !user.emailVerifiedAt) {
       throw new AppException(ErrorCode.AUTH_EMAIL_NOT_VERIFIED, HttpStatus.FORBIDDEN);
     }
-    await this.prisma.user.update({ where: { id: user.id }, data: { lastLoginAt: new Date() } });
+    await this.prisma.user.update({ where: { id: user.id }, data: { lastLoginAt: new Date(), ...(user.role === 'CLIENT' ? { locale } : {}) } });
     return this.issueSession(user);
   }
 

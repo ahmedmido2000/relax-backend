@@ -173,4 +173,19 @@ await check('customer auth with Resend: registration sends one request carrying 
   assert.deepEqual(leaks(lines.join('\n')), [], 'failure log has no key, token, address or name');
 });
 
+await check('render: English customers get an English LTR email with /en links', async () => {
+  const p = new ResendMailProvider({ apiKey: API_KEY, from: FROM, linkBaseUrl: 'https://relax.example.test' }, mockFetch({ ok: true, status: 200 }).impl);
+  const v = p.render(message({ locale: 'en', recipientName: 'Sara' }));
+  assert.match(v.subject, /^Confirm your email/);
+  assert.ok(v.html.startsWith('<div dir="ltr" lang="en">'));
+  assert.ok(v.html.includes('https://relax.example.test/en/verify-email?token='));
+  assert.ok(v.text.startsWith('Hello Sara,'));
+  const ar = p.render(message());
+  assert.ok(ar.html.startsWith('<div dir="rtl" lang="ar">'), 'Arabic stays the default');
+  const f = mockFetch({ ok: true, status: 200 });
+  await new ResendMailProvider({ apiKey: API_KEY, from: FROM }, f.impl).sendNotification({ kind: 'BOOKING_CONFIRMED', to: 'a@b.test', recipientName: 'Sara', subject: 's', lines: ['x'], locale: 'en' });
+  const body = JSON.parse(String(f.calls[0]!.init.body)) as { html: string; text: string };
+  assert.ok(body.html.startsWith('<div dir="ltr" lang="en"><p>Hello Sara,</p>'));
+});
+
 console.log(`\n${passed} checks passed`);

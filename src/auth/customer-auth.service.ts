@@ -1,3 +1,4 @@
+import { asLocale, type Locale } from '../common/locale.js';
 import { HttpStatus, Inject, Injectable, Logger } from '@nestjs/common';
 import { createHash, randomBytes } from 'node:crypto';
 import { AuditService } from '../audit/audit.service.js';
@@ -39,21 +40,24 @@ export class CustomerAuthService {
   ) {}
 
   /** Creates an unverified CLIENT and emails a verification token. Existing emails get the same answer. */
-  async register(name: string, email: string, password: string): Promise<void> {
+  async register(name: string, email: string, password: string, locale: Locale = 'ar'): Promise<void> {
     if (!isAcceptablePassword(password)) throw new AppException(ErrorCode.VALIDATION_FAILED, HttpStatus.BAD_REQUEST);
     // Hash first in every case so an existing email does not answer measurably faster.
     const passwordHash = await hashPassword(password);
     const existing = await this.prisma.user.findUnique({ where: { email } });
     if (existing) {
       // Unverified customer registering again: treat as a resend (password is NOT changed).
-      if (isPendingCustomer(existing)) await this.issueAndSend(existing, 'EMAIL_VERIFICATION');
+      if (isPendingCustomer(existing)) {
+        const updated = existing.locale === locale ? existing : await this.prisma.user.update({ where: { id: existing.id }, data: { locale } });
+        await this.issueAndSend(updated, 'EMAIL_VERIFICATION');
+      }
       return;
     }
     let created: { user: User; raw: string; expiresAt: Date } | null = null;
     try {
       created = await this.prisma.$transaction(async (tx) => {
         const user = await tx.user.create({
-          data: { name, email, passwordHash, role: 'CLIENT', active: true, emailVerifiedAt: null },
+          data: { name, email, passwordHash, role: 'CLIENT', active: true, emailVerifiedAt: null, locale },
         });
         const token = await this.createToken(tx, user.id, 'EMAIL_VERIFICATION');
         await this.audit.record(tx, {
@@ -179,7 +183,7 @@ export class CustomerAuthService {
   private async deliver(user: User, kind: AccountEmail['kind'], token: string, expiresAt: Date): Promise<void> {
     if (!user.email) return;
     try {
-      await this.mail.send({ kind, to: user.email, recipientName: user.name, token, expiresAt });
+      await this.mail.send({ kind, to: user.email, recipientName: user.name, token, expiresAt, locale: asLocale(user.locale) });
     } catch {
       // Never log the address or token. The user can request another email.
       this.logger.error(`Sending a ${kind} email failed.`);

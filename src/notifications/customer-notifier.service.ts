@@ -1,5 +1,6 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import type { Db } from '../audit/audit.service.js';
+import { asLocale } from '../common/locale.js';
 import { MAIL_PROVIDER, type MailProvider } from '../mail/mail.provider.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { NotificationsService } from './notifications.service.js';
@@ -70,6 +71,50 @@ export function customerMessage(e: CustomerEvent): { titleAr: string; bodyAr: st
   }
 }
 
+const fmtAmountEn = (n: number) => `SAR ${Number.isInteger(n) ? n : n.toFixed(2)}`;
+
+/** English title/body for each event; `serviceName` is the English service or package name (Arabic if none). */
+export function customerMessageEn(e: CustomerEvent, serviceName: string): { title: string; body: string } {
+  const when = `${serviceName} on ${e.date} at ${e.startTime}`;
+  switch (e.kind) {
+    case 'BOOKING_CREATED':
+      return { title: 'We received your booking', body: `We received your booking: ${when}. It's awaiting confirmation from our team, and we'll contact you if the time needs to change.` };
+    case 'BOOKING_CONFIRMED':
+      return { title: 'Your booking is confirmed', body: `Your booking is confirmed: ${when}.` };
+    case 'BOOKING_CANCELLED':
+      return { title: 'Booking cancelled', body: `Your booking was cancelled: ${when}.${e.feePercent ? ` A ${e.feePercent}% cancellation fee applies under the policy.` : ''}` };
+    case 'BOOKING_COMPLETED':
+      return { title: 'Thank you for your visit', body: `Your session is complete: ${when}. We hope you enjoyed it.` };
+    case 'BOOKING_REMINDER':
+      return { title: 'Appointment reminder', body: `A reminder of your appointment: ${when}. Your specialist will arrive on time.` };
+    case 'BOOKING_EXPIRED':
+      return { title: 'Booking cancelled automatically', body: `Your booking was cancelled because it wasn't confirmed in time: ${when}. You can book a new time whenever you like.` };
+    case 'BOOKING_ON_THE_WAY':
+      return { title: 'Your specialist is on the way', body: `Your specialist is on her way to your appointment: ${when}.` };
+    case 'BOOKING_RESCHEDULED':
+      return { title: 'Your booking time changed', body: `Your new appointment: ${when}.` };
+    case 'BOOKING_STAFF_CHANGED':
+      return { title: 'Your specialist changed', body: `Another specialist has been assigned to your booking: ${when}.` };
+    case 'PAYMENT_CONFIRMED':
+      return { title: 'Payment confirmed', body: `We confirmed receipt of ${fmtAmountEn(e.amount ?? 0)} for your booking: ${when}.` };
+    case 'PAYMENT_REJECTED':
+      return {
+        title: "We couldn't confirm your payment",
+        body: `We couldn't confirm the payment of ${fmtAmountEn(e.amount ?? 0)} for your booking: ${when}.${e.reason ? ` Reason: ${e.reason}` : ''}`,
+      };
+  }
+}
+
+/** English name of the booked service or package; falls back to the Arabic name stored on the booking. */
+async function englishServiceName(db: Db, e: CustomerEvent): Promise<string> {
+  const b = await db.booking.findUnique({ where: { id: e.bookingId }, select: { serviceId: true, packageId: true } });
+  if (!b) return e.serviceNameAr;
+  const row = b.packageId
+    ? await db.servicePackage.findUnique({ where: { id: b.packageId }, select: { nameEn: true } })
+    : await db.service.findUnique({ where: { id: b.serviceId }, select: { nameEn: true } });
+  return row?.nameEn?.trim() || e.serviceNameAr;
+}
+
 /**
  * P7: customer notifications for booking and payment events.
  * - `record(tx, event)`: in-app notification written in the SAME transaction as the state change, so it exists exactly
@@ -90,10 +135,13 @@ export class CustomerNotifier {
 
   async record(tx: Db, event: CustomerEvent): Promise<void> {
     const { titleAr, bodyAr } = customerMessage(event);
+    const en = customerMessageEn(event, await englishServiceName(tx, event));
     await this.notifications.notify(tx, event.customerId, {
       type: `CUSTOMER_${event.kind}`,
       titleAr,
       bodyAr,
+      titleEn: en.title,
+      bodyEn: en.body,
       data: { bookingId: event.bookingId, ...(event.paymentId ? { paymentId: event.paymentId } : {}) },
     });
   }
@@ -103,8 +151,14 @@ export class CustomerNotifier {
       if (!this.mail.sendNotification) return;
       const user = await this.prisma.user.findUnique({ where: { id: event.customerId } });
       if (!user || !user.active || user.role !== 'CLIENT' || !user.email || !user.emailVerifiedAt) return;
+      const locale = asLocale(user.locale);
+      if (locale === 'en') {
+        const { title, body } = customerMessageEn(event, await englishServiceName(this.prisma, event));
+        await this.mail.sendNotification({ kind: event.kind, to: user.email, recipientName: user.name, subject: `${title} - Let's Relax`, lines: [body], locale });
+        return;
+      }
       const { titleAr, bodyAr } = customerMessage(event);
-      await this.mail.sendNotification({ kind: event.kind, to: user.email, recipientName: user.name, subject: `${titleAr} - ليتس ريلاكس`, lines: [bodyAr] });
+      await this.mail.sendNotification({ kind: event.kind, to: user.email, recipientName: user.name, subject: `${titleAr} - ليتس ريلاكس`, lines: [bodyAr], locale });
     } catch {
       this.logger.error(`Customer ${event.kind} email could not be sent.`);
     }

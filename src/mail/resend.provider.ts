@@ -50,6 +50,27 @@ const COPY = {
   },
 } as const;
 
+const COPY_EN = {
+  EMAIL_VERIFICATION: {
+    subject: "Confirm your email - Let's Relax",
+    intro: "Thank you for signing up to Let's Relax. Please confirm your email to activate your account.",
+    action: 'Confirm email',
+    path: '/en/verify-email',
+    validity: 'Valid for 24 hours.',
+  },
+  PASSWORD_RESET: {
+    subject: "Reset your password - Let's Relax",
+    intro: "We received a request to reset your account password. If you didn't ask for this, you can ignore this email.",
+    action: 'Reset password',
+    path: '/en/reset-password',
+    validity: 'Valid for 30 minutes.',
+  },
+} as const;
+
+/** Wrapper and greeting per language: Arabic is RTL, English LTR. */
+const frame = (en: boolean) => ({ open: en ? '<div dir="ltr" lang="en">' : '<div dir="rtl" lang="ar">' });
+const greet = (en: boolean, name: string) => (en ? `Hello ${name},` : `مرحباً ${name}،`);
+
 /**
  * P2: Resend (https://resend.com) over native fetch. Errors never include the API key, recipient, name, token or the
  * provider's response body; this class logs nothing. The caller (CustomerAuthService) catches failures.
@@ -70,10 +91,11 @@ export class ResendMailProvider implements MailProvider {
     await this.post(message.kind, JSON.stringify({ from: this.config.from.trim(), to: [message.to], ...this.render(message) }));
   }
 
-  /** P7: lifecycle notification (Arabic, RTL); the customer name and lines are HTML-escaped. */
+  /** P7: lifecycle notification in the customer's language; the customer name and lines are HTML-escaped. */
   async sendNotification(message: NotificationEmail): Promise<void> {
-    const greeting = `مرحباً ${message.recipientName}،`;
-    const html = `<div dir="rtl" lang="ar"><p>${escapeHtml(greeting)}</p>${message.lines.map((l) => `<p>${escapeHtml(l)}</p>`).join('')}</div>`;
+    const en = message.locale === 'en';
+    const greeting = greet(en, message.recipientName);
+    const html = `${frame(en).open}<p>${escapeHtml(greeting)}</p>${message.lines.map((l) => `<p>${escapeHtml(l)}</p>`).join('')}</div>`;
     const text = [greeting, ...message.lines].join('\n\n');
     await this.post(message.kind, JSON.stringify({ from: this.config.from.trim(), to: [message.to], subject: message.subject, html, text }));
   }
@@ -95,16 +117,17 @@ export class ResendMailProvider implements MailProvider {
     throw new Error(`Resend rejected ${kind} email (HTTP ${status}).`);
   }
 
-  /** Arabic RTL message; the token is URL-safe base64 and is only URI-encoded into the link. */
+  /** Message in the customer's language; the token is URL-safe base64 and is only URI-encoded into the link. */
   render(message: AccountEmail): { subject: string; html: string; text: string } {
-    const copy = COPY[message.kind];
+    const en = message.locale === 'en';
+    const copy = en ? COPY_EN[message.kind] : COPY[message.kind];
     const link = this.linkBaseUrl ? `${this.linkBaseUrl}${copy.path}?token=${encodeURIComponent(message.token)}` : null;
     const name = escapeHtml(message.recipientName);
     const action = link
       ? `<p><a href="${escapeHtml(link)}">${copy.action}</a></p>`
-      : `<p>رمز التأكيد:</p><p style="font-family:monospace;direction:ltr">${escapeHtml(message.token)}</p>`;
-    const html = `<div dir="rtl" lang="ar"><p>مرحباً ${name}،</p><p>${copy.intro}</p>${action}<p>${copy.validity}</p></div>`;
-    const text = [`مرحباً ${message.recipientName}،`, copy.intro, link ?? `رمز التأكيد: ${message.token}`, copy.validity].join('\n\n');
+      : `<p>${en ? 'Confirmation code:' : 'رمز التأكيد:'}</p><p style="font-family:monospace;direction:ltr">${escapeHtml(message.token)}</p>`;
+    const html = `${frame(en).open}<p>${greet(en, name)}</p><p>${copy.intro}</p>${action}<p>${copy.validity}</p></div>`;
+    const text = [greet(en, message.recipientName), copy.intro, link ?? `${en ? 'Confirmation code:' : 'رمز التأكيد:'} ${message.token}`, copy.validity].join('\n\n');
     return { subject: copy.subject, html, text };
   }
 }

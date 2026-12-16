@@ -29,6 +29,14 @@ _Updated 2026-11-22. Read this first; the history below is unchanged._
 **Next step:** Complete pricing/discount audit and define the first implementation slice for end-to-end beta.
 
 ## Done
+### Arabic + English (2026-12-16)
+- **URLs:** Arabic at `/path`, English at `/en/path` (site, customer account, dashboard, staff portal). The switch keeps the current page.
+- **Reads:** `X-Relax-Lang: en` on a GET makes `LocaleInterceptor` swap each `xxxAr` for a non-empty `xxxEn` (missing English falls back to Arabic). Dashboard screens never send it, so editors get both fields.
+- **Editing:** English fields for services, packages, add-ons, categories, cities/districts, branches, holidays, specialists (specialty, bio), automatic offers, and an Arabic/English switch in site content (`bodyEn`, same shape as `bodyAr`).
+- **Customer language:** `users.locale` (`ar`/`en`) is set at sign-up and every customer sign-in from the site language. Verification, password-reset and booking/payment emails go in that language (English = LTR, `/en` links); in-app notifications store `titleEn`/`bodyEn` too.
+- **English copy is a draft** written for the client to review. Changing language while signed in takes effect for emails at the next sign-in.
+- Still Arabic on the English site: district names in the booking steps (bookings validate by Arabic name).
+
 ### W0: scaffold + admin auth + cities/branches (2026-11-18)
 - **Backend:** NestJS 12, Prisma 7, embedded PostgreSQL 17 (`db:start`/`db:stop`), global JWT guard, `@Roles`, error-code filter, Swagger.
 - **Tables:** `users`, `cities`, `neighborhoods`, `branches` (bilingual columns, Decimal money).
