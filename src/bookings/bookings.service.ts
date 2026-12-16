@@ -4,6 +4,7 @@ import type { AddressDto } from '../account/dto/account.dto.js';
 import { HttpStatus, Injectable, Optional } from '@nestjs/common';
 import { AdminNotifier } from '../notifications/admin-notifier.service.js';
 import { CustomerNotifier, type CustomerEvent, type CustomerEventKind } from '../notifications/customer-notifier.service.js';
+import { NotificationsService } from '../notifications/notifications.service.js';
 import { AuditService } from '../audit/audit.service.js';
 import type { AuthUser } from '../auth/auth.decorators.js';
 import { toInstant } from '../availability/availability-engine.js';
@@ -88,7 +89,28 @@ export class BookingsService {
     @Optional() private readonly account?: AccountService,
     /** New website booking alerts for the team (optional for unit tests). */
     @Optional() private readonly adminNotifier?: AdminNotifier,
+    /** In-app notices to the assigned specialist (her portal). Optional for unit tests. */
+    @Optional() private readonly staffNotifications?: NotificationsService,
   ) {}
+
+  /** Tells the specialist (if she has a portal account) about a change to one of her bookings, in the same transaction. */
+  private async notifyStaff(tx: Prisma.TransactionClient, staffId: string | null, kind: StaffNoticeKind, b: Pick<Booking, 'id' | 'serviceNameAr' | 'date' | 'startTime'>): Promise<void> {
+    if (!staffId || !this.staffNotifications) return;
+    const staff = await tx.staff.findUnique({ where: { id: staffId }, select: { userId: true } });
+    if (!staff?.userId) return;
+    await this.staffNotifications.notify(tx, staff.userId, staffNotice(kind, b.id, b.serviceNameAr, fromDbDate(b.date), b.startTime));
+  }
+
+  /** Moved booking: same specialist → "time changed"; another one → the old one loses it, the new one gets it. */
+  private async staffMoveNotices(tx: Prisma.TransactionClient, before: Booking, newStaffId: string, after: Booking): Promise<void> {
+    const timeChanged = before.startTime !== after.startTime || before.date.getTime() !== after.date.getTime();
+    if (newStaffId === before.staffId) {
+      if (timeChanged) await this.notifyStaff(tx, newStaffId, 'RESCHEDULED', after);
+      return;
+    }
+    await this.notifyStaff(tx, before.staffId, 'REMOVED', before);
+    await this.notifyStaff(tx, newStaffId, 'ASSIGNED', after);
+  }
 
   /** Catalog data for a request (prices from the current catalog; the client never sends amounts). */
   private async catalog(dto: CreateBookingDto) {
@@ -295,6 +317,7 @@ export class BookingsService {
           },
         });
         await this.notifier?.record(tx, bookingEvent(opts.confirm ? 'BOOKING_CONFIRMED' : 'BOOKING_CREATED', created));
+        await this.notifyStaff(tx, created.staffId, 'ASSIGNED', created);
         if (!opts.createdByUserId) await this.adminNotifier?.record(tx, bookingEvent('BOOKING_CREATED', created));
         return created;
       }
@@ -342,6 +365,7 @@ export class BookingsService {
         after: { status: 'CANCELLED', cancellationFeePercent: fee, ...(couponReleased ? { couponReleased } : {}) },
       });
       await this.notifier?.record(tx, { ...bookingEvent('BOOKING_CANCELLED', booking), feePercent: fee });
+      await this.notifyStaff(tx, booking.staffId, 'CANCELLED', booking);
     });
     await this.notifier?.email({ ...bookingEvent('BOOKING_CANCELLED', booking), feePercent: fee });
     return this.getOwn(customer.id, id);
@@ -398,6 +422,7 @@ export class BookingsService {
           before: { date: booking.startsAt.toISOString(), staffChanged: false },
           after: { date: startsAt.toISOString(), staffChanged: staffId !== booking.staffId },
         });
+        await this.staffMoveNotices(tx, booking, staffId, { ...booking, date: toDbDate(dto.date), startTime: dto.startTime });
         return;
       }
       throw slotUnavailable();
@@ -541,6 +566,7 @@ export class BookingsService {
         });
         const moved = { ...booking, date: toDbDate(date), startTime };
         await this.notifier?.record(tx, bookingEvent(timeChanged ? 'BOOKING_RESCHEDULED' : 'BOOKING_STAFF_CHANGED', moved));
+        await this.staffMoveNotices(tx, booking, staffId, moved);
         return;
       }
       throw slotUnavailable();
@@ -595,6 +621,8 @@ export class BookingsService {
       });
       const kind = CUSTOMER_EVENT_FOR_STATUS[to];
       if (kind) await this.notifier?.record(tx, bookingEvent(kind, row));
+      if (to === 'CANCELLED') await this.notifyStaff(tx, row.staffId, 'CANCELLED', row);
+      if (to === 'CONFIRMED') await this.notifyStaff(tx, row.staffId, 'CONFIRMED', row);
     });
     const kind = CUSTOMER_EVENT_FOR_STATUS[to];
     if (kind) await this.notifier?.email(bookingEvent(kind, row));
@@ -626,6 +654,7 @@ export class BookingsService {
         after: { status: 'CANCELLED', reason, ...(couponReleased ? { couponReleased } : {}) },
       });
       await this.notifier?.record(tx, { ...bookingEvent('BOOKING_EXPIRED', row), reason });
+      await this.notifyStaff(tx, row.staffId, 'CANCELLED', row);
       return true;
     });
     if (done) await this.notifier?.email({ ...bookingEvent('BOOKING_EXPIRED', row), reason });
@@ -767,6 +796,21 @@ const CUSTOMER_EVENT_FOR_STATUS: Partial<Record<BookingStatus, CustomerEventKind
   COMPLETED: 'BOOKING_COMPLETED',
   ON_THE_WAY: 'BOOKING_ON_THE_WAY',
 };
+
+type StaffNoticeKind = 'ASSIGNED' | 'CONFIRMED' | 'RESCHEDULED' | 'REMOVED' | 'CANCELLED';
+
+/** Specialist portal notice (Arabic + English); type STAFF_BOOKING_<kind>, data.bookingId. */
+function staffNotice(kind: StaffNoticeKind, bookingId: string, service: string, date: string, time: string) {
+  const copy: Record<StaffNoticeKind, [string, string, string, string]> = {
+    ASSIGNED: ['حجز جديد في جدولك', `عندك جلسة ${service} يوم ${date} الساعة ${time}.`, 'New booking in your schedule', `You have a ${service} session on ${date} at ${time}.`],
+    CONFIRMED: ['تم تأكيد حجز', `اتأكدت جلسة ${service} يوم ${date} الساعة ${time}.`, 'Booking confirmed', `Your ${service} session on ${date} at ${time} is confirmed.`],
+    RESCHEDULED: ['تغيّر موعد حجز', `جلسة ${service} بقت يوم ${date} الساعة ${time}.`, 'Booking time changed', `Your ${service} session is now on ${date} at ${time}.`],
+    REMOVED: ['حجز اتنقل لأخصائية تانية', `جلسة ${service} يوم ${date} الساعة ${time} ما بقتش في جدولك.`, 'Booking moved to another specialist', `The ${service} session on ${date} at ${time} is no longer in your schedule.`],
+    CANCELLED: ['تم إلغاء حجز', `اتلغت جلسة ${service} يوم ${date} الساعة ${time}.`, 'Booking cancelled', `The ${service} session on ${date} at ${time} was cancelled.`],
+  };
+  const [titleAr, bodyAr, titleEn, bodyEn] = copy[kind];
+  return { type: `STAFF_BOOKING_${kind}`, titleAr, bodyAr, titleEn, bodyEn, data: { bookingId } };
+}
 
 function bookingEvent(kind: CustomerEventKind, b: Booking): CustomerEvent {
   return { kind, customerId: b.customerId, bookingId: b.id, serviceNameAr: b.serviceNameAr, date: fromDbDate(b.date), startTime: b.startTime };
