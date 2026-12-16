@@ -2,5 +2,13 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "installCommand": "npm ci --include=dev",
   "buildCommand": "npx prisma generate && npm run build",
-  "regions": ["fra1"]
+  "regions": [
+    "fra1"
+  ],
+  "crons": [
+    {
+      "path": "/api/v1/internal/jobs/run",
+      "schedule": "0 * * * *"
+    }
+  ]
 }

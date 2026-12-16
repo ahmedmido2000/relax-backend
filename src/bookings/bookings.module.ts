@@ -10,5 +10,6 @@ import { BookingsService } from './bookings.service.js';
   imports: [AvailabilityModule, CustomerNotificationsModule, AccountModule],
   controllers: [BookingsController, MyBookingsController, StaffBookingsController],
   providers: [BookingsService],
+  exports: [BookingsService],
 })
 export class BookingsModule {}

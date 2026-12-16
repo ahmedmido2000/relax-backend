@@ -7,6 +7,7 @@
     "node": "26.x"
   },
   "scripts": {
+    "test": "node scripts/run-unit-tests.mjs",
     "db:start": "node scripts/db.mjs start",
     "db:stop": "node scripts/db.mjs stop",
     "prisma:generate": "prisma generate",
@@ -32,7 +33,8 @@
     "test:wallet-payments": "tsx scripts/wallet-payments.test.ts",
     "test:gift-cards": "tsx scripts/gift-cards.test.ts",
     "test:site": "node --env-file=.env scripts/site.e2e.mjs",
-    "test:dashboard": "node --env-file=.env scripts/dashboard.e2e.mjs"
+    "test:dashboard": "node --env-file=.env scripts/dashboard.e2e.mjs",
+    "jobs": "node --env-file=.env scripts/run-jobs.mjs"
   },
   "dependencies": {
     "@nestjs/common": "^12.5.1",

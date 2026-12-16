@@ -381,7 +381,7 @@ export class BookingsService {
         if (taken.some((b) => minutesOverlap({ start, end }, { start: toMinutes(b.startTime), end: toMinutes(b.endTime) }))) continue;
         const changed = await tx.booking.updateMany({
           where: { id, customerId: customer.id, status: booking.status, startsAt: booking.startsAt },
-          data: { staffId, date: toDbDate(dto.date), startTime: dto.startTime, endTime, startsAt, endsAt },
+          data: { staffId, date: toDbDate(dto.date), startTime: dto.startTime, endTime, startsAt, endsAt, reminderSentAt: null },
         });
         if (changed.count !== 1) throw new AppException(ErrorCode.BOOKING_CANNOT_RESCHEDULE, HttpStatus.CONFLICT);
         await this.audit.record(tx, {
@@ -516,7 +516,7 @@ export class BookingsService {
         if (taken.some((b) => minutesOverlap({ start, end }, { start: toMinutes(b.startTime), end: toMinutes(b.endTime) }))) continue;
         const changed = await tx.booking.updateMany({
           where: { id, status: booking.status, startsAt: booking.startsAt, staffId: booking.staffId },
-          data: { staffId, date: toDbDate(date), startTime, endTime: hhmm(end), startsAt, endsAt },
+          data: { staffId, date: toDbDate(date), startTime, endTime: hhmm(end), startsAt, endsAt, reminderSentAt: null },
         });
         if (changed.count !== 1) throw new AppException(ErrorCode.BOOKING_INVALID_TRANSITION, HttpStatus.CONFLICT, { reason: 'CHANGED_CONCURRENTLY' });
         newStaffId = staffId;
@@ -588,6 +588,37 @@ export class BookingsService {
     const kind = CUSTOMER_EVENT_FOR_STATUS[to];
     if (kind) await this.notifier?.email(bookingEvent(kind, row));
     return this.get(id);
+  }
+
+  /**
+   * Jobs: cancel a booking that is still PENDING, with no user acting (audit actor null). Same side effects as an admin
+   * cancellation (pending payments rejected, coupon released, customer told). Returns false when the booking changed
+   * meanwhile (no longer PENDING), so concurrent admin actions win.
+   */
+  async systemCancelPending(id: string, reason: string, now: Date = new Date()): Promise<boolean> {
+    const row = await this.prisma.booking.findUnique({ where: { id } });
+    if (!row || row.status !== 'PENDING') return false;
+    const done = await this.prisma.$transaction(async (tx) => {
+      const changed = await tx.booking.updateMany({
+        where: { id, status: 'PENDING' },
+        data: { status: 'CANCELLED', cancelledAt: now, cancelledByUserId: null, cancellationReason: reason, cancellationFeePercent: 0 },
+      });
+      if (changed.count !== 1) return false;
+      await this.rejectPendingPayments(tx, null, id, now);
+      const couponReleased = await releaseCouponRedemption(tx, id, now);
+      await this.audit.record(tx, {
+        actorUserId: null,
+        action: 'BOOKING_EXPIRED',
+        entityType: 'BOOKING',
+        entityId: id,
+        before: { status: 'PENDING' },
+        after: { status: 'CANCELLED', reason, ...(couponReleased ? { couponReleased } : {}) },
+      });
+      await this.notifier?.record(tx, { ...bookingEvent('BOOKING_EXPIRED', row), reason });
+      return true;
+    });
+    if (done) await this.notifier?.email({ ...bookingEvent('BOOKING_EXPIRED', row), reason });
+    return done;
   }
 
   // ───────────── Staff (own assigned bookings only) ─────────────
@@ -680,7 +711,7 @@ export class BookingsService {
    * in the cancellation transaction. Payment confirmation locks the booking row first, so it either sees the
    * cancellation (409 BOOKING_NOT_PAYABLE) or commits before it (then the payment is no longer PENDING here).
    */
-  private async rejectPendingPayments(tx: Prisma.TransactionClient, actorUserId: string, bookingId: string, now: Date): Promise<void> {
+  private async rejectPendingPayments(tx: Prisma.TransactionClient, actorUserId: string | null, bookingId: string, now: Date): Promise<void> {
     const pending = await tx.payment.findMany({ where: { bookingId, status: 'PENDING' }, select: { id: true } });
     for (const { id } of pending) {
       const changed = await tx.payment.updateMany({

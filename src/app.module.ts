@@ -34,6 +34,7 @@ import { GiftCardsModule } from './gift-cards/gift-cards.module.js';
 import { AccountModule } from './account/account.module.js';
 import { SiteModule } from './site/site.module.js';
 import { ReportsModule } from './reports/reports.module.js';
+import { JobsModule } from './jobs/jobs.module.js';
 
 @Module({
   imports: [
@@ -52,6 +53,7 @@ import { ReportsModule } from './reports/reports.module.js';
     AccountModule,
     SiteModule,
     ReportsModule,
+    JobsModule,
     CitiesModule,
     BranchesModule,
     ServicesModule,

@@ -196,6 +196,27 @@ ok('overview: today, trend, month, actions', ov.status === 200 && ov.data?.trend
 ok('customer cannot read overview -> 403', (await cust('GET', '/reports/overview')).status === 403);
 ok('customer cannot read reports -> 403', (await cust('GET', `/reports/summary?from=${date}&to=${date}`)).status === 403);
 
+// ── Scheduled jobs (cron route) ──
+const runJobs = (auth) => fetch(API + '/internal/jobs/run', { headers: auth ? { authorization: auth } : {} });
+ok('jobs route without the secret -> 401', (await runJobs()).status === 401);
+ok('jobs route with a wrong secret -> 401', (await runJobs('Bearer wrong-secret-value-123')).status === 401);
+const jobId = forCust.data?.id;
+await db.query(`UPDATE bookings SET status='CONFIRMED', starts_at = now() + interval '3 hours', created_at = now() - interval '2 hours', reminder_sent_at = NULL WHERE id = $1`, [jobId]);
+const run1 = await runJobs(`Bearer ${process.env.CRON_SECRET}`);
+const run1Body = await run1.json().catch(() => null);
+const sentAt = (await db.query('SELECT reminder_sent_at FROM bookings WHERE id = $1', [jobId])).rows[0]?.reminder_sent_at;
+ok('jobs run -> 200 with counts', run1.status === 200 && typeof run1Body?.reminders?.customers === 'number', `${run1.status}`);
+ok('reminder: booking marked as reminded', !!sentAt);
+const reminded = ((await cust('GET', '/me/customer-notifications')).data ?? []);
+ok('reminder: customer got an in-app reminder', JSON.stringify(reminded).includes('CUSTOMER_BOOKING_REMINDER') || JSON.stringify(reminded).includes('تذكير بموعدك'));
+await runJobs(`Bearer ${process.env.CRON_SECRET}`);
+const sentAt2 = (await db.query('SELECT reminder_sent_at FROM bookings WHERE id = $1', [jobId])).rows[0]?.reminder_sent_at;
+ok('reminder: a second run does not send it again', sentAt2?.getTime() === sentAt?.getTime());
+await db.query(`UPDATE bookings SET status='PENDING', starts_at = now() - interval '1 hour' WHERE id = $1`, [jobId]);
+await runJobs(`Bearer ${process.env.CRON_SECRET}`);
+const expiredRow = (await db.query('SELECT status, cancellation_reason, cancelled_by_user_id FROM bookings WHERE id = $1', [jobId])).rows[0];
+ok('expiry: past-start PENDING booking cancelled by the system', expiredRow?.status === 'CANCELLED' && !!expiredRow?.cancellation_reason && expiredRow?.cancelled_by_user_id === null, expiredRow?.status);
+
 // Clean-up: cancel what is still active.
 for (const id of created) await admin('PATCH', `/bookings/${id}/status`, { status: 'CANCELLED', reason: 'تنظيف الاختبار' });
 await db.end();

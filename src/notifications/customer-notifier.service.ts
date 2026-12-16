@@ -13,6 +13,8 @@ export type CustomerEventKind =
   | 'BOOKING_ON_THE_WAY'
   | 'BOOKING_RESCHEDULED'
   | 'BOOKING_STAFF_CHANGED'
+  | 'BOOKING_REMINDER'
+  | 'BOOKING_EXPIRED'
   | 'PAYMENT_CONFIRMED'
   | 'PAYMENT_REJECTED';
 
@@ -48,6 +50,10 @@ export function customerMessage(e: CustomerEvent): { titleAr: string; bodyAr: st
       };
     case 'BOOKING_COMPLETED':
       return { titleAr: 'شكراً لزيارتك', bodyAr: `اكتملت جلستك: ${when}. نتمنى أن تكون تجربة مريحة.` };
+    case 'BOOKING_REMINDER':
+      return { titleAr: 'تذكير بموعدك', bodyAr: `نذكّرك بموعدك: ${when}. الأخصائية هتوصلك في الميعاد.` };
+    case 'BOOKING_EXPIRED':
+      return { titleAr: 'تم إلغاء الحجز تلقائياً', bodyAr: `تم إلغاء حجزك لأنه لم يُؤكَّد في الوقت المحدد: ${when}. تقدرين تحجزين موعداً جديداً في أي وقت.` };
     case 'BOOKING_ON_THE_WAY':
       return { titleAr: 'الأخصائية في الطريق إليكِ', bodyAr: `الأخصائية في طريقها لموعدك: ${when}.` };
     case 'BOOKING_RESCHEDULED':

@@ -554,6 +554,8 @@ model Booking {
   /// Dashboard: channel the booking came from, and the admin who entered it (null = the customer herself).
   source                 BookingSource        @default(WEBSITE)
   createdByUserId        String?              @map("created_by_user_id")
+  /// Jobs: set when the appointment reminder was sent (once per booking; cleared when the booking is moved).
+  reminderSentAt         DateTime?            @map("reminder_sent_at") @db.Timestamptz(3)
   createdAt              DateTime             @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt              DateTime             @updatedAt @map("updated_at") @db.Timestamptz(3)
 
@@ -574,6 +576,7 @@ model Booking {
   @@index([customerId, createdAt])
   @@index([status, date])
   @@index([source, createdAt])
+  @@index([status, startsAt])
   @@map("bookings")
 }
 
