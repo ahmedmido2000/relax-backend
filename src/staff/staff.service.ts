@@ -38,6 +38,8 @@ export interface StaffAdminDto {
   email: string | null;
   specialtyAr: string | null;
   bioAr: string | null;
+  specialtyEn: string | null;
+  bioEn: string | null;
   branchId: string | null;
   branchName: string | null;
   serviceIds: string[];
@@ -60,6 +62,8 @@ export interface StaffSelfDto {
   email: string | null;
   specialtyAr: string | null;
   bioAr: string | null;
+  specialtyEn: string | null;
+  bioEn: string | null;
   branch: { id: string; nameAr: string } | null;
   services: { id: string; nameAr: string }[];
   commissionRate: number;
@@ -75,6 +79,8 @@ export function toStaffAdminDto(s: StaffRow): StaffAdminDto {
     email: s.email,
     specialtyAr: s.specialtyAr,
     bioAr: s.bioAr,
+    specialtyEn: s.specialtyEn,
+    bioEn: s.bioEn,
     branchId: s.branchId,
     branchName: s.branch?.nameAr ?? null,
     serviceIds: s.services.map((x) => x.serviceId),
@@ -106,6 +112,8 @@ export function toStaffSelfDto(s: StaffRow): StaffSelfDto {
     email: s.email,
     specialtyAr: s.specialtyAr,
     bioAr: s.bioAr,
+    specialtyEn: s.specialtyEn,
+    bioEn: s.bioEn,
     branch: s.branch ? { id: s.branch.id, nameAr: s.branch.nameAr } : null,
     services: s.services.filter((x) => x.service.active).map((x) => ({ id: x.service.id, nameAr: x.service.nameAr })),
     commissionRate: s.commissionRate.toNumber(),
@@ -122,6 +130,8 @@ function profileSnapshot(s: StaffRow) {
     email: s.email,
     specialtyAr: s.specialtyAr,
     bioAr: s.bioAr,
+    specialtyEn: s.specialtyEn,
+    bioEn: s.bioEn,
     branchId: s.branchId,
     commissionRate: s.commissionRate.toNumber(),
     maxDailyBookings: s.maxDailyBookings,
@@ -183,6 +193,8 @@ export class StaffService {
           email: optionalText(dto.email) ?? null,
           specialtyAr: optionalText(dto.specialtyAr) ?? null,
           bioAr: optionalText(dto.bioAr) ?? null,
+          specialtyEn: optionalText(dto.specialtyEn) ?? null,
+          bioEn: optionalText(dto.bioEn) ?? null,
           branchId: dto.branchId ?? null,
           commissionRate: dto.commissionRate ?? undefined,
           maxDailyBookings: dto.maxDailyBookings ?? null,
@@ -222,6 +234,8 @@ export class StaffService {
           email: optionalText(dto.email),
           specialtyAr: optionalText(dto.specialtyAr),
           bioAr: optionalText(dto.bioAr),
+          specialtyEn: optionalText(dto.specialtyEn),
+          bioEn: optionalText(dto.bioEn),
           branchId: dto.branchId === undefined ? undefined : dto.branchId,
           commissionRate: dto.commissionRate,
           maxDailyBookings: dto.maxDailyBookings,

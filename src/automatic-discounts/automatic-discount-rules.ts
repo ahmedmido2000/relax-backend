@@ -7,6 +7,7 @@ import { validateAutomaticDiscount } from '../pricing/pricing-engine.js';
 /** The full state of an automatic discount after a create or an update, validated before writing. */
 export interface AutomaticDiscountState {
   nameAr: string;
+  nameEn: string | null;
   kind: CouponKind;
   value: number;
   active: boolean;

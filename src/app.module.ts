@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
-import { APP_FILTER, APP_GUARD } from '@nestjs/core';
+import { APP_FILTER, APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
+import { LocaleInterceptor } from './common/locale.interceptor.js';
 import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import { AuthModule } from './auth/auth.module.js';
 import { BranchesModule } from './branches/branches.module.js';
@@ -77,6 +78,7 @@ import { JobsModule } from './jobs/jobs.module.js';
   ],
   providers: [
     { provide: APP_FILTER, useClass: AllExceptionsFilter },
+    { provide: APP_INTERCEPTOR, useClass: LocaleInterceptor },
     // Global rate limiting; applies to public routes too (see common/rate-limit.ts).
     { provide: APP_GUARD, useClass: ThrottlerGuard },
   ],

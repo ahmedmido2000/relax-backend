@@ -35,6 +35,8 @@ export class CreateStaffDto {
   @ApiPropertyOptional({ type: String, nullable: true }) @IsOptional() @NormalizeEmail() @IsEmail() @Matches(ASCII_EMAIL) @MaxLength(254) email?: string | null;
   @ApiPropertyOptional({ type: String, nullable: true }) @IsOptional() @IsString() @MaxLength(200) specialtyAr?: string | null;
   @ApiPropertyOptional({ type: String, nullable: true }) @IsOptional() @IsString() @MaxLength(1000) bioAr?: string | null;
+  @ApiPropertyOptional({ type: String, nullable: true }) @IsOptional() @IsString() @MaxLength(200) specialtyEn?: string | null;
+  @ApiPropertyOptional({ type: String, nullable: true }) @IsOptional() @IsString() @MaxLength(1000) bioEn?: string | null;
   @ApiPropertyOptional({ type: String, nullable: true, description: 'One branch per staff member; null = not assigned' })
   @IsOptional() @IsString() @MaxLength(64) branchId?: string | null;
   @ApiPropertyOptional({ description: 'Percent 0–100, max 2 decimals; default 30' })

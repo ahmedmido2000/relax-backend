@@ -137,6 +137,8 @@ export class ServiceDto {
   @ApiProperty({ description: 'Arabic' }) description!: string;
   @ApiProperty({ type: [String], description: 'Arabic, in display order' }) benefits!: string[];
   @ApiProperty({ type: [String], description: 'Arabic, in display order' }) includes!: string[];
+  @ApiProperty({ type: [String], description: 'English benefits (Arabic where none)' }) benefitsEn!: string[];
+  @ApiProperty({ type: [String], description: 'English includes (Arabic where none)' }) includesEn!: string[];
   @ApiProperty() popular!: boolean;
   @ApiProperty() active!: boolean;
   @ApiProperty({ description: 'Cached marketing value' }) rating!: number;

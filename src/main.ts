@@ -22,7 +22,7 @@ async function bootstrap(): Promise<void> {
     // Local development calls the API cross-origin with the session cookie; production goes through the
     // frontend's same-origin /api/v1 proxy.
     credentials: true,
-    allowedHeaders: ['Content-Type', 'Accept', 'Authorization', 'X-Relax-CSRF'],
+    allowedHeaders: ['Content-Type', 'Accept', 'Authorization', 'X-Relax-CSRF', 'X-Relax-Lang'],
     exposedHeaders: ['X-Total-Count'],
   });
   // Security headers on every response (the API serves JSON and uploaded images only, never HTML pages).

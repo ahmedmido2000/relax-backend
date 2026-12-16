@@ -73,6 +73,7 @@ export function toPackageDto(p: PackageRow, admin = false, now = new Date()): Pa
     durationMinutes: p.durationMinutes,
     serviceIds: services.map((s) => s.id),
     serviceNames: services.map((s) => s.nameAr),
+    serviceNamesEn: services.map((s) => s.nameEn?.trim() || s.nameAr),
     description: p.descriptionAr,
     badgeText: p.badgeAr ?? '',
     active: p.active,

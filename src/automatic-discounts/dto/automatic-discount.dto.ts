@@ -14,6 +14,7 @@ const DATE = /^\d{4}-\d{2}-\d{2}$/;
  */
 export class CreateAutomaticDiscountDto {
   @ApiProperty({ example: 'خصم اليوم الوطني' }) @Trim() @IsString() @MinLength(1) @MaxLength(100) nameAr!: string;
+  @ApiPropertyOptional({ type: String, nullable: true, example: 'National Day offer' }) @IsOptional() @IsString() @MaxLength(100) nameEn?: string | null;
 
   @ApiProperty({ enum: COUPON_KINDS }) @IsIn(COUPON_KINDS) kind!: CouponKind;
 
@@ -45,6 +46,7 @@ export class AutomaticDiscountListQueryDto {
  */
 export interface PublicOfferDto {
   nameAr: string;
+  nameEn: string | null;
   kind: CouponKind;
   value: number;
   minEligibleAmount: number | null;
@@ -55,6 +57,7 @@ export interface PublicOfferDto {
 export interface AutomaticDiscountDto {
   id: string;
   nameAr: string;
+  nameEn: string | null;
   kind: CouponKind;
   value: number;
   active: boolean;

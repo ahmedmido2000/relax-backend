@@ -25,6 +25,7 @@ export function toAutomaticDiscountDto(r: AutomaticDiscount): AutomaticDiscountD
   return {
     id: r.id,
     nameAr: r.nameAr,
+    nameEn: r.nameEn,
     kind: r.kind as CouponKind,
     value: moneyToApi(r.value),
     active: r.active,
@@ -39,6 +40,7 @@ export function toAutomaticDiscountDto(r: AutomaticDiscount): AutomaticDiscountD
 
 const stateOf = (d: AutomaticDiscountDto): AutomaticDiscountState => ({
   nameAr: d.nameAr,
+  nameEn: d.nameEn,
   kind: d.kind,
   value: d.value,
   active: d.active,
@@ -50,6 +52,7 @@ const stateOf = (d: AutomaticDiscountDto): AutomaticDiscountState => ({
 
 const toData = (s: AutomaticDiscountState) => ({
   nameAr: s.nameAr,
+  nameEn: s.nameEn,
   kind: s.kind,
   value: moneyFromApi(s.value),
   active: s.active,
@@ -98,6 +101,7 @@ export class AutomaticDiscountsService {
     });
     return rows.map((r) => ({
       nameAr: r.nameAr,
+      nameEn: r.nameEn,
       kind: r.kind as CouponKind,
       value: moneyToApi(r.value),
       minEligibleAmount: money(r.minEligibleAmount),
@@ -109,6 +113,7 @@ export class AutomaticDiscountsService {
   async create(actor: AuthUser, dto: CreateAutomaticDiscountDto): Promise<AutomaticDiscountDto> {
     const state: AutomaticDiscountState = {
       nameAr: dto.nameAr,
+      nameEn: dto.nameEn?.trim() || null,
       kind: dto.kind,
       value: dto.value,
       active: dto.active ?? true,
@@ -136,6 +141,7 @@ export class AutomaticDiscountsService {
       const current = stateOf(before);
       const next: AutomaticDiscountState = {
         nameAr: dto.nameAr ?? current.nameAr,
+        nameEn: dto.nameEn === undefined ? current.nameEn : dto.nameEn?.trim() || null,
         kind: dto.kind ?? current.kind,
         value: dto.value ?? current.value,
         active: dto.active ?? current.active,

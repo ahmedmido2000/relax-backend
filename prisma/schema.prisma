@@ -332,6 +332,8 @@ model Staff {
   email          String?
   specialtyAr    String?   @map("specialty_ar")
   bioAr          String?   @map("bio_ar")
+  specialtyEn    String?   @map("specialty_en")
+  bioEn          String?   @map("bio_en")
   /// Percent of the service amount (default 30). Admin-editable; read-only for the staff member. Earnings: W4.
   commissionRate Decimal   @default(30) @map("commission_rate") @db.Decimal(5, 2)
   /// Dashboard: most active bookings per day for this specialist (null = no limit).
@@ -707,6 +709,7 @@ model AutomaticDiscount {
   id                String       @id @default(cuid())
   /// Arabic label shown to customers and admins, e.g. "خصم اليوم الوطني".
   nameAr            String       @map("name_ar")
+  nameEn            String?      @map("name_en")
   kind              DiscountKind
   /// PERCENTAGE: percent (0 < value <= 100). FIXED: SAR (VAT-inclusive, like catalog prices).
   value             Decimal      @db.Decimal(12, 2)

@@ -14,6 +14,8 @@ export class PackageDto {
   @ApiProperty({ type: [String], description: 'Included services, in package order' }) serviceIds!: string[];
   @ApiProperty({ type: [String], description: 'Current Arabic names of the included services (never stored copies)' })
   serviceNames!: string[];
+  /** English service names (Arabic where none), for English pages. */
+  serviceNamesEn!: string[];
   @ApiProperty({ description: 'Arabic description' }) description!: string;
   @ApiProperty({ description: "Arabic badge ('' when none)" }) badgeText!: string;
   @ApiProperty() active!: boolean;

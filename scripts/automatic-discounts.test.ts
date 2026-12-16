@@ -111,7 +111,7 @@ await check('create: Decimal money, DATE days, active by default; percent <= 100
   const w = world();
   const out = await w.service.create(admin, await create({ nameAr: 'اليوم الوطني', kind: 'PERCENTAGE', value: 15, endDate: '2026-09-24', maxDiscountAmount: 75.5 }));
   assert.deepEqual(out, {
-    id: 'auto-1', nameAr: 'اليوم الوطني', kind: 'PERCENTAGE', value: 15, active: true, startDate: null, endDate: '2026-09-24',
+    id: 'auto-1', nameAr: 'اليوم الوطني', nameEn: null, kind: 'PERCENTAGE', value: 15, active: true, startDate: null, endDate: '2026-09-24',
     minEligibleAmount: null, maxDiscountAmount: 75.5, createdAt: '2026-11-24T08:00:00.000Z', updatedAt: '2026-11-24T08:00:00.000Z',
   });
   assert.ok(w.rows[0]!.value instanceof Prisma.Decimal && w.rows[0]!.maxDiscountAmount instanceof Prisma.Decimal);
@@ -172,7 +172,7 @@ await check('public offers: active and valid today in Riyadh only, oldest first,
   });
   assert.deepEqual(args.orderBy, [{ createdAt: 'asc' }, { id: 'asc' }]);
   assert.equal(args.take, 20);
-  assert.deepEqual(offers, [{ nameAr: 'عرض الشتاء', kind: 'PERCENTAGE', value: 10, minEligibleAmount: 200, maxDiscountAmount: 50, endDate: '2026-12-31' }]);
+  assert.deepEqual(offers, [{ nameAr: 'عرض الشتاء', nameEn: null, kind: 'PERCENTAGE', value: 10, minEligibleAmount: 200, maxDiscountAmount: 50, endDate: '2026-12-31' }]);
   for (const hidden of ['id', 'active', 'startDate', 'createdAt', 'updatedAt']) assert.ok(!(hidden in offers[0]!), hidden);
 });
 
