@@ -15,6 +15,7 @@ src/generated/
 # Site: uploaded storefront images (local dev storage)
 uploads/
 .dev-admin.txt
+.dev-customer.txt
 
 # Database backups (npm run db:backup)
 backups/
