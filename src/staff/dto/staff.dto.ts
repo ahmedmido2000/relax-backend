@@ -39,6 +39,8 @@ export class CreateStaffDto {
   @IsOptional() @IsString() @MaxLength(64) branchId?: string | null;
   @ApiPropertyOptional({ description: 'Percent 0–100, max 2 decimals; default 30' })
   @IsOptional() @IsNumber({ maxDecimalPlaces: 2 }) @Min(0) @Max(100) commissionRate?: number;
+  @ApiPropertyOptional({ type: Number, nullable: true, description: 'Most active bookings per day; null = no limit' })
+  @IsOptional() @IsInt() @Min(1) @Max(50) maxDailyBookings?: number | null;
   @ApiPropertyOptional({ type: [String] })
   @IsOptional() @IsArray() @ArrayUnique() @ArrayMaxSize(100) @IsString({ each: true }) serviceIds?: string[];
 }

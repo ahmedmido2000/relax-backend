@@ -83,8 +83,10 @@ class P4Fake extends FakePrisma {
 }
 
 const D = (n: number) => new Prisma.Decimal(n);
-const NOW = new Date('2026-11-22T06:00:00Z'); // 09:00 Riyadh
-const DATE = '2026-12-01';
+// Fixed dates in 2037 (same weekdays as 2026): the schedule-conflict checks compare against the real clock, so the
+// test's bookings must stay in the future.
+const NOW = new Date('2037-11-22T06:00:00Z'); // 09:00 Riyadh
+const DATE = '2037-12-01';
 const alice: AuthUser = { id: 'cust-alice', role: 'CLIENT' };
 const bob: AuthUser = { id: 'cust-bob', role: 'CLIENT' };
 const admin: AuthUser = { id: 'adm', role: 'ADMIN' };
@@ -124,7 +126,7 @@ await check('successful booking: PENDING, staff assigned, times with explicit +0
   assert.equal(b.startTime, '10:00');
   assert.equal(b.endTime, '11:30');
   assert.equal(b.durationMinutes, 90);
-  assert.equal(b.startsAt, '2026-12-01T07:00:00.000Z');
+  assert.equal(b.startsAt, '2037-12-01T07:00:00.000Z');
   assert.deepEqual(b.addons, [{ id: 'add-1', nameAr: 'إضافة', price: 75.5, durationMinutes: 30 }]);
   assert.equal(b.customerNotes, 'بدون عطور');
   const row = db.tables.booking![0]!;
@@ -162,7 +164,7 @@ await check('invalid or inactive service / add-on / branch and bad dates are rej
   await rejects(service.create(alice, req({ serviceId: 'ghost' }), NOW), 'SERVICE_NOT_FOUND', 404);
   await rejects(service.create(alice, req({ addonIds: ['add-off'] }), NOW), 'ADDON_NOT_FOUND', 400);
   await rejects(service.create(alice, req({ branchId: 'ghost' }), NOW), 'BRANCH_NOT_FOUND', 404);
-  await rejects(service.create(alice, req({ date: '2026-11-21' }), NOW), 'INVALID_DATE_RANGE', 400);
+  await rejects(service.create(alice, req({ date: '2037-11-21' }), NOW), 'INVALID_DATE_RANGE', 400);
   assert.equal(db.tables.booking!.length, 0);
 });
 
@@ -270,7 +272,7 @@ async function scheduleWorld(withBooking = true) {
   const booking = withBooking ? await w.service.create(alice, req(), NOW) : null;
   return { ...w, staff, schedules, booking };
 }
-const NEXT_DAY = '2026-12-02';
+const NEXT_DAY = '2037-12-02';
 const conflictIds = async (p: Promise<unknown>) => {
   try { await p; } catch (e) {
     const err = (e as { getStatus(): number; getResponse(): { error: { code: string; details: { bookings: { id: string }[] } } } });
@@ -441,14 +443,14 @@ await check('F2 booking: discount snapshot + redemption in the booking transacti
   assert.ok(red[0]!.discountAmount.equals(D(30)));
   assert.deepEqual(db.locks, ['cust-alice', 'WELCOME10', 'st-a'], 'customer, then coupon, then staff');
   const audit = db.tables.auditLog!.find((a) => a.action === 'BOOKING_CREATED')!;
-  assert.deepEqual(audit.after, { status: 'PENDING', totalPayable: 295, couponCode: 'WELCOME10', discountAmount: 30 });
+  assert.deepEqual(audit.after, { status: 'PENDING', source: 'WEBSITE', totalPayable: 295, couponCode: 'WELCOME10', discountAmount: 30 });
 });
 
 await check('F2 refusals (quote and booking): unknown, inactive, not started, expired, below minimum -> 400 with reason; nothing written', async () => {
   const { db, service } = world();
   addCoupon(db, { code: 'OFF', active: false });
-  addCoupon(db, { code: 'SOON', startDate: new Date('2026-11-23T00:00:00Z') });
-  addCoupon(db, { code: 'OLD', endDate: new Date('2026-11-21T00:00:00Z') });
+  addCoupon(db, { code: 'SOON', startDate: new Date('2037-11-23T00:00:00Z') });
+  addCoupon(db, { code: 'OLD', endDate: new Date('2037-11-21T00:00:00Z') });
   addCoupon(db, { code: 'BIGORDER', minEligibleAmount: D(500) });
   const cases: [string, string][] = [['NOPE', 'NOT_FOUND'], ['OFF', 'INACTIVE'], ['SOON', 'NOT_STARTED'], ['OLD', 'EXPIRED'], ['BIGORDER', 'BELOW_MINIMUM']];
   for (const [code, reason] of cases) {
@@ -462,13 +464,13 @@ await check('F2 refusals (quote and booking): unknown, inactive, not started, ex
 
 await check('F2 Riyadh date window: start and end dates are whole Riyadh days, inclusive', async () => {
   const { db, service } = world();
-  addCoupon(db, { code: 'LASTDAY', endDate: new Date('2026-11-22T00:00:00Z') });
-  addCoupon(db, { code: 'FIRSTDAY', startDate: new Date('2026-11-23T00:00:00Z') });
+  addCoupon(db, { code: 'LASTDAY', endDate: new Date('2037-11-22T00:00:00Z') });
+  addCoupon(db, { code: 'FIRSTDAY', startDate: new Date('2037-11-23T00:00:00Z') });
   const at = (iso: string) => new Date(iso);
-  assert.equal((await service.quote(alice, req({ couponCode: 'LASTDAY' }), at('2026-11-22T20:59:59Z'))).pricing.discountAmount, 30, '23:59:59 Riyadh on the last day');
-  await couponRefused(service.quote(alice, req({ couponCode: 'LASTDAY' }), at('2026-11-22T21:00:00Z')), 'EXPIRED');
-  await couponRefused(service.quote(alice, req({ couponCode: 'FIRSTDAY' }), at('2026-11-22T20:59:59Z')), 'NOT_STARTED');
-  assert.equal((await service.quote(alice, req({ couponCode: 'FIRSTDAY' }), at('2026-11-22T21:00:00Z'))).pricing.discountAmount, 30, '00:00 Riyadh on the first day');
+  assert.equal((await service.quote(alice, req({ couponCode: 'LASTDAY' }), at('2037-11-22T20:59:59Z'))).pricing.discountAmount, 30, '23:59:59 Riyadh on the last day');
+  await couponRefused(service.quote(alice, req({ couponCode: 'LASTDAY' }), at('2037-11-22T21:00:00Z')), 'EXPIRED');
+  await couponRefused(service.quote(alice, req({ couponCode: 'FIRSTDAY' }), at('2037-11-22T20:59:59Z')), 'NOT_STARTED');
+  assert.equal((await service.quote(alice, req({ couponCode: 'FIRSTDAY' }), at('2037-11-22T21:00:00Z'))).pricing.discountAmount, 30, '00:00 Riyadh on the first day');
 });
 
 await check('F2 amounts: fixed coupon never discounts the delivery fee; percentage respects the maximum discount', async () => {
@@ -581,7 +583,7 @@ await check('F4 automatic discount: applied without a code to quote and booking;
   assert.deepEqual([row.discountSource, row.discountReference], ['AUTOMATIC', auto.id]);
   assert.ok(row.discountAmount.equals(D(30)) && row.totalPayable.equals(D(295)) && row.deliveryFee.equals(D(25)));
   assert.equal(db.tables.couponRedemption!.length, 0, 'automatic discounts have no redemptions');
-  assert.deepEqual(db.tables.auditLog!.find((a) => a.action === 'BOOKING_CREATED')!.after, { status: 'PENDING', totalPayable: 295, automaticDiscountId: auto.id, discountAmount: 30 });
+  assert.deepEqual(db.tables.auditLog!.find((a) => a.action === 'BOOKING_CREATED')!.after, { status: 'PENDING', source: 'WEBSITE', totalPayable: 295, automaticDiscountId: auto.id, discountAmount: 30 });
   await service.cancelOwn(alice, b.id, undefined, NOW);
   assert.equal(db.tables.booking![0]!.status, 'CANCELLED', 'cancellation unaffected');
 });
@@ -589,8 +591,8 @@ await check('F4 automatic discount: applied without a code to quote and booking;
 await check('F4 eligibility: inactive, not started, expired (Riyadh days) and below minimum are ignored; full price, booking succeeds', async () => {
   const { db, service } = world();
   addAuto(db, { active: false });
-  addAuto(db, { startDate: new Date('2026-11-23T00:00:00Z') });
-  addAuto(db, { endDate: new Date('2026-11-21T00:00:00Z') });
+  addAuto(db, { startDate: new Date('2037-11-23T00:00:00Z') });
+  addAuto(db, { endDate: new Date('2037-11-21T00:00:00Z') });
   addAuto(db, { minEligibleAmount: D(500) });
   const q = await service.quote(alice, req(), NOW);
   assert.deepEqual([q.pricing.discountAmount, q.pricing.discountSource, q.pricing.totalPayable], [0, null, 325]);
@@ -599,9 +601,9 @@ await check('F4 eligibility: inactive, not started, expired (Riyadh days) and be
   const b = await service.create(alice, req(), NOW);
   assert.equal(b.pricing.discountSource, null);
   const { db: db2, service: s2 } = world();
-  addAuto(db2, { endDate: new Date('2026-11-22T00:00:00Z') });
-  assert.equal((await s2.quote(alice, req(), new Date('2026-11-22T20:59:59Z'))).pricing.discountAmount, 30, 'last Riyadh second of the end day');
-  assert.equal((await s2.quote(alice, req(), new Date('2026-11-22T21:00:00Z'))).pricing.discountAmount, 0, 'next Riyadh day');
+  addAuto(db2, { endDate: new Date('2037-11-22T00:00:00Z') });
+  assert.equal((await s2.quote(alice, req(), new Date('2037-11-22T20:59:59Z'))).pricing.discountAmount, 30, 'last Riyadh second of the end day');
+  assert.equal((await s2.quote(alice, req(), new Date('2037-11-22T21:00:00Z'))).pricing.discountAmount, 0, 'next Riyadh day');
 });
 
 await check('F4 amounts: the maximum discount caps it; a fixed discount above the services never touches the delivery fee', async () => {
@@ -690,7 +692,7 @@ await check('routes: create and /me/bookings are CLIENT-only; listing, details a
 // ───────────── Cancellation and transitions ─────────────
 
 await check('cancellation policy: >= 12 h free, 3-12 h 50 %, < 3 h 100 %, after start not allowed', () => {
-  const start = new Date('2026-12-01T07:00:00Z');
+  const start = new Date('2037-12-01T07:00:00Z');
   const before = (h: number) => new Date(start.getTime() - h * 3_600_000);
   assert.equal(customerCancellationFeePercent(start, before(12)), 0);
   assert.equal(customerCancellationFeePercent(start, before(11.99)), 50);
@@ -702,7 +704,7 @@ await check('cancellation policy: >= 12 h free, 3-12 h 50 %, < 3 h 100 %, after 
 await check('customer cancel: records fee and frees the slot; second cancel and cancel after start -> 409', async () => {
   const { db, availability, service } = world(['st-a']);
   const b = await service.create(alice, req(), NOW);
-  const fourHoursBefore = new Date('2026-12-01T03:00:00Z');
+  const fourHoursBefore = new Date('2037-12-01T03:00:00Z');
   const cancelled = await service.cancelOwn(alice, b.id, 'ظرف طارئ', fourHoursBefore);
   assert.equal(cancelled.status, 'CANCELLED');
   assert.equal(cancelled.cancellationFeePercent, 50);
@@ -710,7 +712,7 @@ await check('customer cancel: records fee and frees the slot; second cancel and 
   await rejects(service.cancelOwn(alice, b.id, undefined, fourHoursBefore), 'BOOKING_CANNOT_CANCEL', 409);
   assert.ok((await availability.getSlots({ serviceId: 'srv', branchId: 'br', date: DATE }, NOW)).slots.some((s) => s.startTime === '10:00'));
   const c = await service.create(bob, req(), NOW);
-  await rejects(service.cancelOwn(bob, c.id, undefined, new Date('2026-12-01T07:30:00Z')), 'BOOKING_CANNOT_CANCEL', 409);
+  await rejects(service.cancelOwn(bob, c.id, undefined, new Date('2037-12-01T07:30:00Z')), 'BOOKING_CANNOT_CANCEL', 409);
 });
 
 await check('admin transitions: valid path PENDING -> CONFIRMED -> COMPLETED; invalid ones -> 409; terminal is final', async () => {
@@ -720,7 +722,7 @@ await check('admin transitions: valid path PENDING -> CONFIRMED -> COMPLETED; in
   await rejects(service.updateStatus(admin, b.id, 'PENDING', undefined, NOW), 'BOOKING_INVALID_TRANSITION', 409);
   assert.equal((await service.updateStatus(admin, b.id, 'CONFIRMED', undefined, NOW)).status, 'CONFIRMED');
   await rejects(service.updateStatus(admin, b.id, 'COMPLETED', undefined, NOW), 'BOOKING_INVALID_TRANSITION', 409); // not started yet
-  const afterStart = new Date('2026-12-01T08:00:00Z');
+  const afterStart = new Date('2037-12-01T08:00:00Z');
   assert.equal((await service.updateStatus(admin, b.id, 'COMPLETED', undefined, afterStart)).status, 'COMPLETED');
   for (const to of ['CANCELLED', 'NO_SHOW', 'CONFIRMED'] as const) {
     await rejects(service.updateStatus(admin, b.id, to, undefined, afterStart), 'BOOKING_INVALID_TRANSITION', 409);
@@ -742,7 +744,7 @@ await check('admin list filters by status, date and branch', async () => {
   await service.updateStatus(admin, b.id, 'CONFIRMED', undefined, NOW);
   assert.equal((await service.list({})).length, 2);
   assert.deepEqual((await service.list({ status: 'CONFIRMED' })).map((x) => x.id), [b.id]);
-  assert.equal((await service.list({ date: '2026-12-02' })).length, 0);
+  assert.equal((await service.list({ date: '2037-12-02' })).length, 0);
   assert.equal((await service.list({ branchId: 'br', date: DATE })).length, 2);
 });
 
@@ -769,7 +771,7 @@ async function staffWorld() {
 }
 const staffA: AuthUser = { id: 'u-staff-a', role: 'STAFF' };
 const staffB: AuthUser = { id: 'u-staff-b', role: 'STAFF' };
-const AFTER_START = new Date('2026-12-01T08:00:00Z');
+const AFTER_START = new Date('2037-12-01T08:00:00Z');
 
 await check('staff ownership: list and details show only bookings assigned to the caller; others answer 404', async () => {
   const { service, a, b } = await staffWorld();
@@ -960,7 +962,7 @@ await check('reschedule: moves to a free time (same staff kept, can overlap its 
   assert.equal(moved.pricing.totalPayable, b.pricing.totalPayable);
   const row = db.tables.booking![0]!;
   assert.equal(row.staffId, 'st-a', 'current staff kept');
-  assert.equal(row.startsAt.toISOString(), '2026-12-01T07:30:00.000Z');
+  assert.equal(row.startsAt.toISOString(), '2037-12-01T07:30:00.000Z');
   assert.ok(db.tables.auditLog!.some((a) => a.action === 'BOOKING_RESCHEDULED_BY_CUSTOMER' && a.entityId === b.id));
 });
 
@@ -973,7 +975,7 @@ await check('reschedule: another staff member when the current one is busy; refu
   await service.create(carol, req({ startTime: '10:00' }), NOW);
   await rejects(service.rescheduleOwn(alice, mine.id, { date: DATE, startTime: '15:00' }, NOW), 'BOOKING_SLOT_UNAVAILABLE', 409);
   await rejects(service.rescheduleOwn(bob, mine.id, { date: DATE, startTime: '10:00' }, NOW), 'BOOKING_NOT_FOUND', 404);
-  const late = new Date('2026-12-01T00:30:00Z'); // 03:30 Riyadh, under 12 h before 12:00
+  const late = new Date('2037-12-01T00:30:00Z'); // 03:30 Riyadh, under 12 h before 12:00
   await rejects(service.rescheduleOwn(alice, mine.id, { date: DATE, startTime: '13:00' }, late), 'BOOKING_CANNOT_RESCHEDULE', 409);
 });
 

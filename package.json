@@ -30,7 +30,9 @@
     "test:automatic-discounts": "tsx scripts/automatic-discounts.test.ts",
     "test:loyalty": "tsx scripts/loyalty.test.ts",
     "test:wallet-payments": "tsx scripts/wallet-payments.test.ts",
-    "test:gift-cards": "tsx scripts/gift-cards.test.ts"
+    "test:gift-cards": "tsx scripts/gift-cards.test.ts",
+    "test:site": "node --env-file=.env scripts/site.e2e.mjs",
+    "test:dashboard": "node --env-file=.env scripts/dashboard.e2e.mjs"
   },
   "dependencies": {
     "@nestjs/common": "^12.5.1",

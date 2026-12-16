@@ -14,6 +14,8 @@ import {
   MinLength,
 } from 'class-validator';
 import { Trim } from '../../common/validation.js';
+import { GROUP_KEY, ImageUrlField } from '../../common/catalog-media.js';
+import { ValidateIf } from 'class-validator';
 
 const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
@@ -48,6 +50,16 @@ export class CreateServiceCategoryDto {
   @IsOptional()
   @IsBoolean()
   active?: boolean;
+
+  @ApiPropertyOptional({ type: String, nullable: true, example: 'massage', description: 'Storefront group (lowercase-kebab); categories sharing it show as one group on the site' })
+  @IsOptional()
+  @ValidateIf((_o, v) => v !== null)
+  @Matches(GROUP_KEY)
+  @MaxLength(50)
+  groupKey?: string | null;
+
+  @ImageUrlField()
+  imageUrl?: string | null;
 }
 
 /** Partial update. Deactivating is refused (409 CATEGORY_HAS_ACTIVE_SERVICES) while the category has active services. */
@@ -71,6 +83,8 @@ export class ServiceCategoryDto {
   @ApiProperty({ type: String, nullable: true }) nameEn!: string | null;
   @ApiProperty() sortOrder!: number;
   @ApiProperty() active!: boolean;
+  @ApiProperty({ type: String, nullable: true }) groupKey!: string | null;
+  @ApiProperty({ type: String, nullable: true }) imageUrl!: string | null;
 }
 
 /** Admin shape: public fields + how many services use the category. */

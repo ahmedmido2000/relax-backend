@@ -8,6 +8,7 @@ import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { AppModule } from './app.module.js';
 import { applyTrustProxy } from './common/trust-proxy.js';
 import { appValidationPipe } from './common/validation.js';
+import { UPLOADS_URL_PREFIX, uploadsDir } from './site/uploads.js';
 
 async function bootstrap(): Promise<void> {
   const app = await NestFactory.create<NestExpressApplication>(AppModule);
@@ -24,6 +25,15 @@ async function bootstrap(): Promise<void> {
     allowedHeaders: ['Content-Type', 'Accept', 'Authorization', 'X-Relax-CSRF'],
   });
   app.useGlobalPipes(appValidationPipe);
+  // Site: uploaded storefront images (random names, never overwritten), served read-only with long caching.
+  app.useStaticAssets(uploadsDir(), {
+    prefix: UPLOADS_URL_PREFIX,
+    index: false,
+    dotfiles: 'deny',
+    immutable: true,
+    maxAge: '365d',
+    setHeaders: (res) => res.setHeader('X-Content-Type-Options', 'nosniff'),
+  });
   app.enableShutdownHooks();
 
   if (process.env.NODE_ENV !== 'production') {

@@ -92,7 +92,7 @@ export class AuthService {
   }
 }
 
-function toAuthUser(user: User): AuthUserDto {
+export function toAuthUser(user: User): AuthUserDto {
   return {
     id: user.id,
     name: user.name,

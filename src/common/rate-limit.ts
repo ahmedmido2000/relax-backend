@@ -16,6 +16,13 @@ const isGiftCardRoute = (ctx: ExecutionContext): boolean =>
   Reflect.getMetadata(GIFT_CARD_THROTTLE_KEY, ctx.getHandler()) === true;
 export const GIFT_CARD_REDEEM_LIMIT = { ttl: 60_000, limit: 5 };
 
+const PUBLIC_FORM_THROTTLE_KEY = 'publicFormThrottle';
+/** Site: anonymous forms (contact message, gift card request): 5 submissions / 10 minutes per IP, counted per form. */
+export const PublicFormRateLimit = () => SetMetadata(PUBLIC_FORM_THROTTLE_KEY, true);
+const isPublicFormRoute = (ctx: ExecutionContext): boolean =>
+  Reflect.getMetadata(PUBLIC_FORM_THROTTLE_KEY, ctx.getHandler()) === true;
+export const PUBLIC_FORM_LIMIT = { ttl: 10 * 60_000, limit: 5 };
+
 /**
  * - `default`: every route, 120 requests / minute per client IP.
  * - `login`: routes marked with @LoginRateLimit(), 5 attempts / minute per IP + email.
@@ -42,6 +49,12 @@ export const throttlerOptions: ThrottlerModuleOptions = {
       ...GIFT_CARD_REDEEM_LIMIT,
       skipIf: (ctx) => !isGiftCardRoute(ctx),
       getTracker: (req: Record<string, any>) => `gift-card|${req.ip}`,
+    },
+    {
+      name: 'publicForm',
+      ...PUBLIC_FORM_LIMIT,
+      skipIf: (ctx) => !isPublicFormRoute(ctx),
+      getTracker: (req: Record<string, any>) => `public-form|${req.ip}`,
     },
   ],
 };

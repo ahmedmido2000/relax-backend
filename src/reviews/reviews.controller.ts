@@ -4,6 +4,7 @@ import { CurrentUser, Public, Roles, type AuthUser } from '../auth/auth.decorato
 import { ApiAuthErrors, ApiNotFoundError, ApiValidationError, ErrorResponseDto } from '../common/swagger.js';
 import {
   AdminReviewDto,
+  StaffRatingDto,
   AdminReviewQueryDto,
   CreateReviewDto,
   ModerateReviewDto,
@@ -55,6 +56,13 @@ export class MyReviewsController {
 @Controller('reviews')
 export class ReviewsController {
   constructor(private readonly reviews: ReviewsService) {}
+
+  @Permissions('reviews:read')
+  @Get('staff-summary')
+  @ApiOkResponse({ type: [StaffRatingDto] })
+  staffSummary(): Promise<StaffRatingDto[]> {
+    return this.reviews.staffSummary();
+  }
 
   @Permissions('reviews:read')
   @Get()

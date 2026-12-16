@@ -1,9 +1,11 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform } from 'class-transformer';
-import { ArrayMaxSize, ArrayUnique, IsArray, IsEnum, IsIn, IsOptional, IsString, Matches, MaxLength, MinLength } from 'class-validator';
+import { Type } from 'class-transformer';
+import { ArrayMaxSize, ArrayUnique, IsArray, IsBoolean, IsEnum, IsIn, IsOptional, IsString, Matches, MaxLength, MinLength, ValidateNested } from 'class-validator';
+import { SAUDI_MOBILE } from '../../account/dto/account.dto.js';
 import { Trim } from '../../common/validation.js';
 import { COUPON_CODE } from '../../coupons/dto/coupon.dto.js';
-import { BookingPaymentStatus, BookingStatus } from '../../generated/prisma/enums.js';
+import { BookingPaymentStatus, BookingSource, BookingStatus } from '../../generated/prisma/enums.js';
 
 /** Slice 3: new local date and start time (a start offered by GET /availability/slots). */
 export class RescheduleBookingDto {
@@ -28,6 +30,8 @@ export class CreateBookingDto {
   @IsOptional() @IsArray() @ArrayMaxSize(10) @ArrayUnique() @IsString({ each: true }) @MaxLength(100, { each: true })
   addonIds?: string[];
   @ApiPropertyOptional({ maxLength: 500 }) @IsOptional() @Trim() @IsString() @MaxLength(500) notes?: string;
+  /** Site: one of the customer's saved addresses (GET /me/addresses); its city must be the branch's city. A copy is kept on the booking. */
+  @ApiPropertyOptional() @IsOptional() @IsString() @MinLength(1) @MaxLength(100) addressId?: string;
   /** F2: optional coupon. Trimmed and uppercased; empty = none. The server validates and prices it (never the client). */
   @ApiPropertyOptional({ example: 'RAMADAN15' })
   @IsOptional()
@@ -42,17 +46,17 @@ export class CancelBookingDto {
 }
 
 export class UpdateBookingStatusDto {
-  @ApiProperty({ enum: ['CONFIRMED', 'COMPLETED', 'NO_SHOW', 'CANCELLED'] })
+  @ApiProperty({ enum: ['CONFIRMED', 'ON_THE_WAY', 'IN_PROGRESS', 'COMPLETED', 'NO_SHOW', 'CANCELLED'] })
   @IsEnum(BookingStatus)
   status!: BookingStatus;
   @ApiPropertyOptional({ maxLength: 500 }) @IsOptional() @Trim() @IsString() @MaxLength(500) reason?: string;
 }
 
-/** Staff may only mark their own CONFIRMED bookings as completed or no-show. */
+/** Staff move their own bookings along: on the way, in progress, completed, or no-show. */
 export class UpdateStaffBookingStatusDto {
-  @ApiProperty({ enum: ['COMPLETED', 'NO_SHOW'] })
-  @IsIn(['COMPLETED', 'NO_SHOW'])
-  status!: 'COMPLETED' | 'NO_SHOW';
+  @ApiProperty({ enum: ['ON_THE_WAY', 'IN_PROGRESS', 'COMPLETED', 'NO_SHOW'] })
+  @IsIn(['ON_THE_WAY', 'IN_PROGRESS', 'COMPLETED', 'NO_SHOW'])
+  status!: 'ON_THE_WAY' | 'IN_PROGRESS' | 'COMPLETED' | 'NO_SHOW';
 }
 
 /** Staff view of an assigned booking: what is needed for the visit. No prices, payments or customer/staff ids. */
@@ -69,13 +73,49 @@ export class StaffBookingDto {
   @ApiProperty() branchId!: string;
   @ApiProperty({ description: 'Add-on names and minutes (no prices)' }) addons!: { nameAr: string; durationMinutes: number }[];
   @ApiProperty({ type: String, nullable: true }) customerNotes!: string | null;
+  @ApiPropertyOptional({ type: Object, nullable: true, description: 'Site: copy of the saved address chosen at booking (AddressDto shape)' }) address!: Record<string, unknown> | null;
   @ApiProperty({ description: 'Customer name and phone only' }) customer!: { name: string; phone: string | null };
 }
 
 export class AdminBookingQueryDto {
   @ApiPropertyOptional({ enum: BookingStatus }) @IsOptional() @IsEnum(BookingStatus) status?: BookingStatus;
   @ApiPropertyOptional({ example: '2026-12-01' }) @IsOptional() @Matches(/^\d{4}-\d{2}-\d{2}$/) date?: string;
+  /** Dashboard: date range (local dates, inclusive). Ignored when `date` is given. */
+  @ApiPropertyOptional({ example: '2026-12-01' }) @IsOptional() @Matches(/^\d{4}-\d{2}-\d{2}$/) from?: string;
+  @ApiPropertyOptional({ example: '2026-12-31' }) @IsOptional() @Matches(/^\d{4}-\d{2}-\d{2}$/) to?: string;
   @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(100) branchId?: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(100) staffId?: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(100) customerId?: string;
+  @ApiPropertyOptional({ enum: BookingSource }) @IsOptional() @IsEnum(BookingSource) source?: BookingSource;
+  @ApiPropertyOptional({ enum: ['SERVICE', 'PACKAGE'] }) @IsOptional() @IsIn(['SERVICE', 'PACKAGE']) kind?: 'SERVICE' | 'PACKAGE';
+  /** Customer name, phone or email (partial). */
+  @ApiPropertyOptional() @IsOptional() @Trim() @IsString() @MaxLength(100) q?: string;
+}
+
+/** Dashboard: a customer entered by an admin (phone booking etc.). Matched by phone to an existing customer first. */
+export class NewBookingCustomerDto {
+  @ApiProperty({ example: 'نورة العتيبي' }) @Trim() @IsString() @MinLength(2) @MaxLength(100) name!: string;
+  @ApiProperty({ example: '0551234567' }) @Trim() @Matches(SAUDI_MOBILE) phone!: string;
+}
+
+/** Dashboard: POST /bookings/admin. Same rules and price as a site booking; exactly one of customerId / newCustomer. */
+export class AdminCreateBookingDto extends CreateBookingDto {
+  @ApiPropertyOptional() @IsOptional() @IsString() @MinLength(1) @MaxLength(100) customerId?: string;
+  @ApiPropertyOptional({ type: () => NewBookingCustomerDto })
+  @IsOptional() @ValidateNested() @Type(() => NewBookingCustomerDto) newCustomer?: NewBookingCustomerDto;
+  /** A specific specialist; she must be free at that time. Omitted = the first free one. */
+  @ApiPropertyOptional() @IsOptional() @IsString() @MinLength(1) @MaxLength(100) staffId?: string;
+  @ApiProperty({ enum: BookingSource, example: 'PHONE' }) @IsEnum(BookingSource) source!: BookingSource;
+  /** true = created CONFIRMED (e.g. paid on the phone); default PENDING. */
+  @ApiPropertyOptional() @IsOptional() @IsBoolean() confirm?: boolean;
+}
+
+/** Dashboard: PATCH /bookings/:id/assignment. Move the booking and/or give it to another specialist. */
+export class AdminMoveBookingDto {
+  @ApiPropertyOptional({ example: '2026-12-02' }) @IsOptional() @Matches(/^\d{4}-\d{2}-\d{2}$/) date?: string;
+  @ApiPropertyOptional({ example: '11:00' }) @IsOptional() @Matches(/^([01]\d|2[0-3]):[0-5]\d$/) startTime?: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() @MinLength(1) @MaxLength(100) staffId?: string;
+  @ApiPropertyOptional({ maxLength: 500 }) @IsOptional() @Trim() @IsString() @MaxLength(500) reason?: string;
 }
 
 export class BookingAddonDto {
@@ -121,6 +161,7 @@ export class CustomerBookingDto {
   @ApiProperty({ type: [BookingAddonDto] }) addons!: BookingAddonDto[];
   @ApiProperty({ type: BookingPricingDto }) pricing!: BookingPricingDto;
   @ApiProperty({ type: String, nullable: true }) customerNotes!: string | null;
+  @ApiPropertyOptional({ type: Object, nullable: true, description: 'Site: copy of the saved address chosen at booking (AddressDto shape)' }) address!: Record<string, unknown> | null;
   @ApiProperty({ type: String, nullable: true }) cancelledAt!: string | null;
   @ApiProperty({ type: Number, nullable: true }) cancellationFeePercent!: number | null;
   @ApiProperty({ enum: BookingPaymentStatus, description: 'P5: from CONFIRMED manual payments; separate from status' })
@@ -144,4 +185,7 @@ export class AdminBookingDto extends CustomerBookingDto {
   @ApiProperty({ description: 'P1 engine breakdown' }) pricingBreakdown!: unknown;
   @ApiProperty({ type: () => CustomerContactDto, nullable: true, description: 'Admin only. Null if the account no longer exists.' })
   customer!: CustomerContactDto | null;
+  @ApiProperty({ enum: BookingSource }) source!: BookingSource;
+  @ApiProperty({ type: String, nullable: true, description: 'Admin who entered it; null = the customer' }) createdByUserId!: string | null;
+  @ApiProperty({ type: String, nullable: true }) staffName!: string | null;
 }

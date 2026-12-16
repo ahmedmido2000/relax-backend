@@ -51,6 +51,7 @@ async function main(): Promise<void> {
 
   await seedServices();
   await seedPackages();
+  await seedSiteContent();
 
   const email = process.env.SEED_ADMIN_EMAIL?.trim().toLowerCase();
   const password = process.env.SEED_ADMIN_PASSWORD;
@@ -233,22 +234,24 @@ async function seedPackages(): Promise<void> {
 // ───────────── W2: staff profiles ─────────────
 // Same ids as the frontend mock (`src/data/users.ts` SEED_STAFF) so mock bookings referencing `staff-*` stay valid.
 // Profiles only: no login accounts (an admin creates them with a temporary password) and no schedules.
+// Every branch has at least one specialist who performs all services of each package (a package is one visit by one
+// specialist), so every package can be booked in every branch.
 const SEED_STAFF = [
   { id: 'staff-mariam', nameAr: 'مريم صالح', phone: '+966551112233', email: 'mariam.saleh@relax.sa', branchId: 'branch-riyadh',
     specialtyAr: 'الحمام المغربي الملكي والفيشل', bioAr: 'خبرة 8 سنوات في طقوس الحمام المغربي الملكي وعلاجات البشرة الطبيعية.',
-    commissionRate: 30, active: true, serviceIds: ['srv-1', 'srv-5', 'srv-8'] },
+    commissionRate: 30, active: true, serviceIds: ['srv-1', 'srv-5', 'srv-8', 'srv-6'] },
   { id: 'staff-fatima', nameAr: 'فاطمة بناني', phone: '+966552223344', email: 'fatima.bannani@relax.sa', branchId: 'branch-riyadh',
     specialtyAr: 'المساج السويدي والأنسجة العميقة', bioAr: 'أخصائية علاج طبيعي واسترخاء عضلي معتمدة بتقنيات أوروبية وشرقية.',
-    commissionRate: 30, active: true, serviceIds: ['srv-2', 'srv-3', 'srv-6', 'srv-8'] },
+    commissionRate: 30, active: true, serviceIds: ['srv-2', 'srv-3', 'srv-6', 'srv-8', 'srv-5', 'srv-1'] },
   { id: 'staff-noura', nameAr: 'نورة العتيبي', phone: '+966553334455', email: 'noura.otaibi@relax.sa', branchId: 'branch-dammam',
     specialtyAr: 'مساج الحوامل والأحجار البركانية', bioAr: 'متخصصة في رعاية الحوامل وما بعد الولادة وجلسات التوازن الحراري.',
-    commissionRate: 28, active: true, serviceIds: ['srv-4', 'srv-6', 'srv-7'] },
+    commissionRate: 28, active: true, serviceIds: ['srv-4', 'srv-6', 'srv-7', 'srv-1', 'srv-5', 'srv-2', 'srv-8'] },
   { id: 'staff-amal', nameAr: 'أمل الشهري', phone: '+966554445566', email: 'amal.shahri@relax.sa', branchId: 'branch-jeddah',
     specialtyAr: 'فيشل الكولاجين والمساج الاسترخائي', bioAr: 'خبيرة عناية بالبشرة وتقنيات تجديد الكولاجين والزيوت العطرية.',
-    commissionRate: 28, active: true, serviceIds: ['srv-2', 'srv-5', 'srv-8'] },
+    commissionRate: 28, active: true, serviceIds: ['srv-2', 'srv-5', 'srv-8', 'srv-1', 'srv-6'] },
   { id: 'staff-reem', nameAr: 'ريم الزهراني', phone: '+966555556677', email: 'reem.zahrani@relax.sa', branchId: 'branch-makkah',
     specialtyAr: 'الحمام المغربي والأنسجة العميقة', bioAr: 'ممارسة متمرسة في جلسات الاستشفاء العضلي بعد اليوم الطويل.',
-    commissionRate: 26, active: true, serviceIds: ['srv-1', 'srv-3', 'srv-6'] },
+    commissionRate: 26, active: true, serviceIds: ['srv-1', 'srv-3', 'srv-6', 'srv-5', 'srv-2', 'srv-8'] },
   { id: 'staff-haifa', nameAr: 'هيفاء الشمري', phone: '+966557788991', email: 'haifa.shammari@relax.sa', branchId: null,
     specialtyAr: 'المساج الاسترخائي والعناية بالبشرة', bioAr: 'أخصائية منضمة حديثاً بانتظار إكمال إعداد التطبيق وإسناد الفرع والخدمات.',
     commissionRate: 25, active: false, serviceIds: [] as string[] },
@@ -271,6 +274,28 @@ async function seedStaff(): Promise<void> {
     }
   }
   console.log(`[seed] staff=${await prisma.staff.count()} staff_services=${await prisma.staffService.count()}`);
+}
+
+// ───────────── Site: storefront groups + editable content ─────────────
+
+/** Storefront groups for the seeded categories (only fills empty values, never overrides admin edits). */
+const CATEGORY_GROUPS: Record<string, string> = {
+  'therapeutic-massage': 'massage',
+  'maternity-care': 'massage',
+  aromatherapy: 'massage',
+  'royal-bath': 'moroccan-bath',
+  'skin-care': 'skin-care',
+};
+
+async function seedSiteContent(): Promise<void> {
+  for (const [slug, groupKey] of Object.entries(CATEGORY_GROUPS)) {
+    await prisma.serviceCategory.updateMany({ where: { slug, groupKey: null }, data: { groupKey } });
+  }
+  // FAQ and pages exported from frontend `src/data/cms.ts`; created once, then edited from the dashboard.
+  const content = JSON.parse(readFileSync(new URL('./seed-data/site-content.json', import.meta.url), 'utf8')) as Record<string, object>;
+  for (const [key, bodyAr] of Object.entries(content)) {
+    await prisma.siteContent.upsert({ where: { key }, update: {}, create: { key, bodyAr } });
+  }
 }
 
 main()

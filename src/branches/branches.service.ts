@@ -33,12 +33,14 @@ export class BranchesService {
       include: branchInclude,
       orderBy: [{ city: { sortOrder: 'asc' } }, { nameAr: 'asc' }],
     });
-    return branches.map(toBranchDto);
+    const admin = isAdmin(user);
+    return branches.map((b) => toBranchDto(b, admin));
   }
 
   /** A hidden branch (inactive, or in an inactive city) is 404 for visitors. */
   async get(id: string, user?: AuthUser): Promise<BranchDto> {
-    return toBranchDto(await this.find(id, isAdmin(user)));
+    const admin = isAdmin(user);
+    return toBranchDto(await this.find(id, admin), admin);
   }
 
   private async find(id: string, admin: boolean): Promise<BranchWithCity> {
@@ -62,10 +64,11 @@ export class BranchesService {
         workingHoursSummaryAr: dto.workingHoursSummaryAr?.trim() || null,
         workingHoursSummaryEn: dto.workingHoursSummaryEn?.trim() || null,
         active: dto.active ?? true,
+        maxDailyBookings: dto.maxDailyBookings ?? null,
       },
       include: branchInclude,
     });
-    return toBranchDto(branch);
+    return toBranchDto(branch, true);
   }
 
   async update(id: string, dto: UpdateBranchDto): Promise<BranchDto> {
@@ -84,10 +87,11 @@ export class BranchesService {
         workingHoursSummaryAr: optionalText(dto.workingHoursSummaryAr),
         workingHoursSummaryEn: optionalText(dto.workingHoursSummaryEn),
         active: dto.active,
+        maxDailyBookings: dto.maxDailyBookings,
       },
       include: branchInclude,
     });
-    return toBranchDto(branch);
+    return toBranchDto(branch, true);
   }
 
   private async assertCity(cityId: string): Promise<void> {
@@ -96,7 +100,7 @@ export class BranchesService {
   }
 }
 
-function toBranchDto(b: BranchWithCity): BranchDto {
+function toBranchDto(b: BranchWithCity, admin = false): BranchDto {
   return {
     id: b.id,
     nameAr: b.nameAr,
@@ -111,5 +115,6 @@ function toBranchDto(b: BranchWithCity): BranchDto {
     workingHoursSummary: b.workingHoursSummaryAr ?? '',
     workingHoursSummaryEn: b.workingHoursSummaryEn,
     staffCount: b._count.staff,
+    ...(admin ? { maxDailyBookings: b.maxDailyBookings } : {}),
   };
 }

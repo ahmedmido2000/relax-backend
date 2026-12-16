@@ -184,13 +184,25 @@ export class AvailabilityService {
     const staffRows = await this.prisma.staff.findMany({
       where: { id: { in: qualified }, branchId: branch.id, active: true },
     });
-    const staffIds = staffRows.map((s) => s.id);
+    // Dashboard: daily limits. A full branch offers nobody; a specialist at her own limit is left out.
+    const branchFull = branch.maxDailyBookings != null && (await this.prisma.booking.count({
+      where: {
+        branchId: branch.id, date: day, status: { in: ['PENDING', 'CONFIRMED', 'ON_THE_WAY', 'IN_PROGRESS'] },
+        ...(query.excludeBookingId ? { id: { not: query.excludeBookingId } } : {}),
+      },
+    })) >= branch.maxDailyBookings;
+    const allStaffIds = branchFull ? [] : staffRows.map((s) => s.id);
     const [shifts, exceptions, timeOff, busy] = await Promise.all([
-      this.prisma.staffWeeklyShift.findMany({ where: { staffId: { in: staffIds }, weekday } }),
-      this.prisma.staffScheduleException.findMany({ where: { staffId: { in: staffIds }, date: day, cancelledAt: null } }),
-      this.prisma.staffTimeOff.findMany({ where: { staffId: { in: staffIds }, cancelledAt: null, startDate: { lte: day }, endDate: { gte: day } } }),
-      this.busy.busyIntervals(staffIds, query.date, query.excludeBookingId),
+      this.prisma.staffWeeklyShift.findMany({ where: { staffId: { in: allStaffIds }, weekday } }),
+      this.prisma.staffScheduleException.findMany({ where: { staffId: { in: allStaffIds }, date: day, cancelledAt: null } }),
+      this.prisma.staffTimeOff.findMany({ where: { staffId: { in: allStaffIds }, cancelledAt: null, startDate: { lte: day }, endDate: { gte: day } } }),
+      this.busy.busyIntervals(allStaffIds, query.date, query.excludeBookingId),
     ]);
+    const limitOf = new Map(staffRows.map((s) => [s.id, s.maxDailyBookings]));
+    const staffIds = allStaffIds.filter((id) => {
+      const max = limitOf.get(id);
+      return max == null || (busy.get(id) ?? []).length < max;
+    });
 
     return {
       input: {

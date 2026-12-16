@@ -7,7 +7,7 @@ import type { BookingPaymentStatus, BookingStatus, PaymentStatus } from '../gene
 type Decimal = Prisma.Decimal;
 
 /** Bookings a payment can be recorded for (cash is often collected after the visit, so COMPLETED counts). */
-export const PAYABLE_BOOKING_STATUSES: readonly BookingStatus[] = ['PENDING', 'CONFIRMED', 'COMPLETED'];
+export const PAYABLE_BOOKING_STATUSES: readonly BookingStatus[] = ['PENDING', 'CONFIRMED', 'ON_THE_WAY', 'IN_PROGRESS', 'COMPLETED'];
 
 /** PENDING -> CONFIRMED | REJECTED. CONFIRMED and REJECTED are final. */
 export const canReview = (status: PaymentStatus): boolean => status === 'PENDING';

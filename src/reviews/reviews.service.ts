@@ -12,6 +12,7 @@ import type {
   PublicReviewDto,
   PublicReviewQueryDto,
   ReviewDto,
+  StaffRatingDto,
   UpdateReviewDto,
 } from './dto/review.dto.js';
 import {
@@ -62,6 +63,7 @@ export class ReviewsService {
             bookingId,
             customerId: customer.id,
             serviceId: booking.serviceId, // from the booking, never from the request
+            staffId: booking.staffId,
             rating: dto.rating,
             comment: normalizeComment(dto.comment),
             status: 'PENDING',
@@ -106,7 +108,7 @@ export class ReviewsService {
 
   async list(query: AdminReviewQueryDto, now: Date = new Date()): Promise<AdminReviewDto[]> {
     const rows = await this.prisma.review.findMany({
-      where: { status: query.status, serviceId: query.serviceId },
+      where: { status: query.status, serviceId: query.serviceId, staffId: query.staffId },
       orderBy: { createdAt: 'desc' },
       take: 200,
     });
@@ -165,6 +167,28 @@ export class ReviewsService {
   // ───────────── Internals ─────────────
 
   /** Service.rating / reviewsCount from all PUBLISHED reviews of the service (caller holds the service row lock). */
+  /** Dashboard: average rating per specialist (all reviews, any status, and published ones only). */
+  async staffSummary(): Promise<StaffRatingDto[]> {
+    const [all, published, staff] = await Promise.all([
+      this.prisma.review.groupBy({ by: ['staffId'], where: { staffId: { not: null } }, _avg: { rating: true }, _count: { _all: true } }),
+      this.prisma.review.groupBy({ by: ['staffId'], where: { staffId: { not: null }, status: 'PUBLISHED' }, _avg: { rating: true }, _count: { _all: true } }),
+      this.prisma.staff.findMany({ select: { id: true, nameAr: true } }),
+    ]);
+    const pub = new Map(published.map((p) => [p.staffId, p]));
+    const names = new Map(staff.map((s) => [s.id, s.nameAr]));
+    const round = (n: number | null) => (n == null ? null : Math.round(n * 10) / 10);
+    return all
+      .map((a) => ({
+        staffId: a.staffId!,
+        nameAr: names.get(a.staffId!) ?? '',
+        average: round(a._avg.rating),
+        count: a._count._all,
+        publishedAverage: round(pub.get(a.staffId)?._avg.rating ?? null),
+        publishedCount: pub.get(a.staffId)?._count._all ?? 0,
+      }))
+      .sort((x, y) => (y.average ?? 0) - (x.average ?? 0));
+  }
+
   private async recomputeServiceRating(tx: Tx, serviceId: string) {
     const published = await tx.review.findMany({ where: { serviceId, status: 'PUBLISHED' }, select: { rating: true } });
     const cache = ratingSummary(published.map((p) => p.rating));
@@ -217,6 +241,7 @@ function toAdminDto(r: Review, customerName: string | null, serviceNameAr: strin
     customerId: r.customerId,
     customerName,
     serviceNameAr,
+    staffId: r.staffId,
     moderatedAt: r.moderatedAt ? r.moderatedAt.toISOString() : null,
     moderatedByUserId: r.moderatedByUserId,
   };

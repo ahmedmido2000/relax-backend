@@ -6,6 +6,8 @@ import { BookingsService } from './bookings.service.js';
 import {
   AdminBookingDto,
   AdminBookingQueryDto,
+  AdminCreateBookingDto,
+  AdminMoveBookingDto,
   BookingQuoteDto,
   CancelBookingDto, RescheduleBookingDto,
   CreateBookingDto,
@@ -48,6 +50,18 @@ export class BookingsController {
     return this.bookings.quote(user, dto);
   }
 
+  /** Dashboard: booking entered by an admin (phone, WhatsApp, Instagram…) for an existing or new customer. */
+  @Permissions('bookings:create')
+  @Roles('ADMIN')
+  @Post('admin')
+  @ApiCreatedResponse({ type: AdminBookingDto })
+  @ApiValidationError()
+  @ApiNotFoundError('CUSTOMER_NOT_FOUND, SERVICE_NOT_FOUND or BRANCH_NOT_FOUND')
+  @ApiConflictResponse({ type: ErrorResponseDto, description: 'BOOKING_SLOT_UNAVAILABLE, BOOKING_CUSTOMER_OVERLAP, PHONE_TAKEN' })
+  adminCreate(@CurrentUser() user: AuthUser, @Body() dto: AdminCreateBookingDto): Promise<AdminBookingDto> {
+    return this.bookings.adminCreate(user, dto, undefined, branchScope(user.access, 'bookings:create'));
+  }
+
   @Permissions('bookings:read')
   @Roles('ADMIN')
   @Get()
@@ -63,6 +77,18 @@ export class BookingsController {
   @ApiNotFoundError('BOOKING_NOT_FOUND')
   get(@CurrentUser() user: AuthUser, @Param('id') id: string): Promise<AdminBookingDto> {
     return this.bookings.get(id, branchScope(user.access, 'bookings:read'));
+  }
+
+  /** Dashboard: new date / time and/or another specialist for a PENDING or CONFIRMED booking. */
+  @Permissions('bookings:update')
+  @Roles('ADMIN')
+  @Patch(':id/assignment')
+  @ApiOkResponse({ type: AdminBookingDto })
+  @ApiValidationError()
+  @ApiNotFoundError('BOOKING_NOT_FOUND')
+  @ApiConflictResponse({ type: ErrorResponseDto, description: 'BOOKING_SLOT_UNAVAILABLE or BOOKING_INVALID_TRANSITION' })
+  move(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: AdminMoveBookingDto): Promise<AdminBookingDto> {
+    return this.bookings.adminMove(user, id, dto, undefined, branchScope(user.access, 'bookings:update'));
   }
 
   @Permissions('bookings:update')

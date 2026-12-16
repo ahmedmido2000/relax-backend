@@ -11,3 +11,7 @@ coverage/
 .pgdata/
 # Prisma generated client
 src/generated/
+
+# Site: uploaded storefront images (local dev storage)
+uploads/
+.dev-admin.txt

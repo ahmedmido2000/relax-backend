@@ -1,6 +1,7 @@
 import { ApiProperty, ApiPropertyOptional, PartialType } from '@nestjs/swagger';
 import { IsBoolean, IsInt, IsNumber, IsOptional, IsString, Matches, Max, MaxLength, Min, MinLength } from 'class-validator';
 import { Trim } from '../../common/validation.js';
+import { ImageUrlField, OfferDateField } from '../../common/catalog-media.js';
 import { ServiceHighlightDto } from './service-highlight.dto.js';
 
 const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
@@ -99,6 +100,15 @@ export class CreateServiceDto {
   @IsOptional()
   @IsInt()
   sortOrder?: number;
+
+  @ImageUrlField()
+  imageUrl?: string | null;
+
+  @OfferDateField('Offer start for the strike-through price; null = no start bound')
+  offerStartsAt?: string | null;
+
+  @OfferDateField('Offer end; after it the storefront hides originalPrice/savings; null = no end')
+  offerEndsAt?: string | null;
 }
 
 export class UpdateServiceDto extends PartialType(CreateServiceDto) {}
@@ -142,4 +152,8 @@ export class ServiceDto {
     description: 'Benefits + includes with textEn, ordered by kind then sortOrder. Public: active only; admin token: all.',
   })
   highlights!: ServiceHighlightDto[];
+  @ApiProperty({ type: String, nullable: true }) imageUrl!: string | null;
+  @ApiProperty({ type: String, nullable: true, description: 'Public: null outside the offer window' }) offerStartsAt!: string | null;
+  @ApiProperty({ type: String, nullable: true, description: 'Public: null outside the offer window. Show a countdown only when set.' }) offerEndsAt!: string | null;
+  @ApiProperty({ description: 'Popularity: confirmed + completed bookings in the last 90 days' }) bookingsCount!: number;
 }

@@ -5,15 +5,21 @@
 import type { BookingStatus } from '../generated/prisma/enums.js';
 
 /** Statuses that hold the staff member's time. */
-export const ACTIVE_BOOKING_STATUSES: readonly BookingStatus[] = ['PENDING', 'CONFIRMED'];
+export const ACTIVE_BOOKING_STATUSES: readonly BookingStatus[] = ['PENDING', 'CONFIRMED', 'ON_THE_WAY', 'IN_PROGRESS'];
+
+/** Statuses the customer may still cancel or move herself (before the specialist sets off). */
+export const CUSTOMER_CHANGEABLE_STATUSES: readonly BookingStatus[] = ['PENDING', 'CONFIRMED'];
 
 /**
- * Admin transitions. PENDING -> CONFIRMED | CANCELLED; CONFIRMED -> COMPLETED | NO_SHOW | CANCELLED.
+ * Admin transitions. PENDING -> CONFIRMED | CANCELLED; CONFIRMED -> ON_THE_WAY | IN_PROGRESS | COMPLETED | NO_SHOW |
+ * CANCELLED; ON_THE_WAY -> IN_PROGRESS | NO_SHOW | CANCELLED; IN_PROGRESS -> COMPLETED.
  * COMPLETED, CANCELLED and NO_SHOW are final.
  */
 const ADMIN_TRANSITIONS: Record<BookingStatus, readonly BookingStatus[]> = {
   PENDING: ['CONFIRMED', 'CANCELLED'],
-  CONFIRMED: ['COMPLETED', 'NO_SHOW', 'CANCELLED'],
+  CONFIRMED: ['ON_THE_WAY', 'IN_PROGRESS', 'COMPLETED', 'NO_SHOW', 'CANCELLED'],
+  ON_THE_WAY: ['IN_PROGRESS', 'NO_SHOW', 'CANCELLED'],
+  IN_PROGRESS: ['COMPLETED'],
   COMPLETED: [],
   CANCELLED: [],
   NO_SHOW: [],
@@ -29,12 +35,18 @@ export function checkAdminTransition(from: BookingStatus, to: BookingStatus, sta
 }
 
 /**
- * Staff transitions on their own assigned bookings: only CONFIRMED -> COMPLETED | NO_SHOW, and only once the booking
- * start time has passed. Staff never confirm, cancel or touch PENDING / final bookings.
+ * Staff transitions on their own assigned bookings: CONFIRMED -> ON_THE_WAY -> IN_PROGRESS -> COMPLETED, and
+ * NO_SHOW from CONFIRMED or ON_THE_WAY. COMPLETED and NO_SHOW only once the start time has passed.
+ * Staff never confirm, cancel or touch PENDING / final bookings.
  */
+const STAFF_TRANSITIONS: Partial<Record<BookingStatus, readonly BookingStatus[]>> = {
+  CONFIRMED: ['ON_THE_WAY', 'IN_PROGRESS', 'COMPLETED', 'NO_SHOW'],
+  ON_THE_WAY: ['IN_PROGRESS', 'NO_SHOW'],
+  IN_PROGRESS: ['COMPLETED'],
+};
 export function checkStaffTransition(from: BookingStatus, to: BookingStatus, startsAt: Date, now: Date): TransitionProblem {
-  if (from !== 'CONFIRMED' || (to !== 'COMPLETED' && to !== 'NO_SHOW')) return 'INVALID_TRANSITION';
-  if (now.getTime() < startsAt.getTime()) return 'NOT_STARTED_YET';
+  if (!(STAFF_TRANSITIONS[from] ?? []).includes(to)) return 'INVALID_TRANSITION';
+  if ((to === 'COMPLETED' || to === 'NO_SHOW') && now.getTime() < startsAt.getTime()) return 'NOT_STARTED_YET';
   return null;
 }
 
@@ -54,10 +66,10 @@ export function customerCancellationFeePercent(startsAt: Date, now: Date): numbe
 /** Slice 3: a customer may move an active booking herself only while it is still free to cancel (>= 12 h ahead). */
 export const CUSTOMER_RESCHEDULE_MIN_HOURS = 12;
 export function canCustomerReschedule(status: BookingStatus, startsAt: Date, now: Date): boolean {
-  return ACTIVE_BOOKING_STATUSES.includes(status) && startsAt.getTime() - now.getTime() >= CUSTOMER_RESCHEDULE_MIN_HOURS * 3_600_000;
+  return CUSTOMER_CHANGEABLE_STATUSES.includes(status) && startsAt.getTime() - now.getTime() >= CUSTOMER_RESCHEDULE_MIN_HOURS * 3_600_000;
 }
 
-export const canCustomerCancel = (status: BookingStatus): boolean => ACTIVE_BOOKING_STATUSES.includes(status);
+export const canCustomerCancel = (status: BookingStatus): boolean => CUSTOMER_CHANGEABLE_STATUSES.includes(status);
 
 /** Half-open minute intervals on one local day overlap (touching bookings do not). */
 export function minutesOverlap(a: { start: number; end: number }, b: { start: number; end: number }): boolean {

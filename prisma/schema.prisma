@@ -45,16 +45,24 @@ model User {
   auditLogs     AuditLog[]
   authTokens    AuthToken[]
 
-  customerBookings    Booking[]            @relation("CustomerBookings")
-  couponRedemptions   CouponRedemption[]
-  loyaltyTransactions LoyaltyTransaction[]
-  walletTransactions  WalletTransaction[]
-  redeemedGiftCards   GiftCard[]
-  customerReviews     Review[]             @relation("CustomerReviews")
-  paidCommissions     Commission[]         @relation("CommissionPaidBy")
-  roleAssignments     RoleAssignment[]     @relation("RoleAssignmentUser")
-  assignedRoles       RoleAssignment[]     @relation("RoleAssignmentAssignedBy")
-  createdBlockedPeriods BlockedPeriod[]     @relation("BlockedPeriodCreatedBy")
+  customerBookings      Booking[]            @relation("CustomerBookings")
+  couponRedemptions     CouponRedemption[]
+  loyaltyTransactions   LoyaltyTransaction[]
+  walletTransactions    WalletTransaction[]
+  redeemedGiftCards     GiftCard[]
+  customerReviews       Review[]             @relation("CustomerReviews")
+  paidCommissions       Commission[]         @relation("CommissionPaidBy")
+  roleAssignments       RoleAssignment[]     @relation("RoleAssignmentUser")
+  assignedRoles         RoleAssignment[]     @relation("RoleAssignmentAssignedBy")
+  createdBlockedPeriods BlockedPeriod[]      @relation("BlockedPeriodCreatedBy")
+  addresses             CustomerAddress[]
+  favorites             CustomerFavorite[]
+  contactMessages       ContactMessage[]
+  giftCardOrders        GiftCardOrder[]
+  customerNotes         CustomerNote[]       @relation("CustomerNotes")
+  authoredCustomerNotes CustomerNote[]       @relation("CustomerNoteAuthors")
+  /// Site: when the customer deleted their account (personal data cleared, bookings kept for records).
+  deletedAt             DateTime?            @map("deleted_at") @db.Timestamptz(3)
 
   @@map("users")
 }
@@ -122,15 +130,17 @@ model Branch {
   addressEn             String?  @map("address_en")
   workingHoursSummaryAr String?  @map("working_hours_summary_ar")
   workingHoursSummaryEn String?  @map("working_hours_summary_en")
+  /// Dashboard: most active bookings per day for the whole branch (null = no limit).
+  maxDailyBookings      Int?     @map("max_daily_bookings")
   active                Boolean  @default(true)
   createdAt             DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt             DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  city     City          @relation(fields: [cityId], references: [id], onDelete: Restrict)
-  staff    Staff[]
-  holidays Holiday[]
-  hours    BranchHours[]
-  bookings Booking[]
+  city            City             @relation(fields: [cityId], references: [id], onDelete: Restrict)
+  staff           Staff[]
+  holidays        Holiday[]
+  hours           BranchHours[]
+  bookings        Booking[]
   roleAssignments RoleAssignment[]
   blockedPeriods  BlockedPeriod[]
 
@@ -152,6 +162,10 @@ model ServiceCategory {
   nameEn    String?  @map("name_en")
   sortOrder Int      @default(0) @map("sort_order")
   active    Boolean  @default(true)
+  /// Site redesign: top-level storefront group (e.g. "massage", "moroccan-bath"); several categories may share one.
+  groupKey  String?  @map("group_key")
+  /// Site redesign: image shown on the storefront (absolute URL or /uploads/... path); null = the site's default image.
+  imageUrl  String?  @map("image_url")
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 
@@ -161,30 +175,37 @@ model ServiceCategory {
 }
 
 model Service {
-  id                 String   @id @default(cuid())
-  slug               String   @unique
-  categoryId         String   @map("category_id")
-  nameAr             String   @map("name_ar")
-  nameEn             String?  @map("name_en")
-  shortDescriptionAr String   @map("short_description_ar")
-  shortDescriptionEn String?  @map("short_description_en")
-  descriptionAr      String   @map("description_ar")
-  descriptionEn      String?  @map("description_en")
+  id                 String    @id @default(cuid())
+  slug               String    @unique
+  categoryId         String    @map("category_id")
+  nameAr             String    @map("name_ar")
+  nameEn             String?   @map("name_en")
+  shortDescriptionAr String    @map("short_description_ar")
+  shortDescriptionEn String?   @map("short_description_en")
+  descriptionAr      String    @map("description_ar")
+  descriptionEn      String?   @map("description_en")
   /// VAT-inclusive SAR.
-  price              Decimal  @db.Decimal(12, 2)
+  price              Decimal   @db.Decimal(12, 2)
   /// VAT-inclusive SAR "before discount" price shown struck through; null = no strike-through.
-  originalPrice      Decimal? @map("original_price") @db.Decimal(12, 2)
-  durationMinutes    Int      @map("duration_minutes")
-  popular            Boolean  @default(false)
-  active             Boolean  @default(true)
+  originalPrice      Decimal?  @map("original_price") @db.Decimal(12, 2)
+  durationMinutes    Int       @map("duration_minutes")
+  popular            Boolean   @default(false)
+  active             Boolean   @default(true)
   /// Marketing cache seeded from the mock; recomputed from real reviews when the reviews module lands (W5). Not writable via the API.
-  rating             Decimal  @default(0) @db.Decimal(3, 2)
+  rating             Decimal   @default(0) @db.Decimal(3, 2)
   /// Marketing cache, see `rating`.
-  reviewsCount       Int      @default(0) @map("reviews_count")
-  accentColor        String   @default("#CF3A69") @map("accent_color")
-  sortOrder          Int      @default(0) @map("sort_order")
-  createdAt          DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt          DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+  reviewsCount       Int       @default(0) @map("reviews_count")
+  accentColor        String    @default("#CF3A69") @map("accent_color")
+  /// Site redesign: image shown on the storefront (absolute URL or /uploads/... path); null = the site's default image.
+  imageUrl           String?   @map("image_url")
+  /// Site redesign: optional offer window for the strike-through price. Outside it the storefront shows no
+  /// originalPrice/savings (the price itself is unchanged). Null bounds = open-ended.
+  offerStartsAt      DateTime? @map("offer_starts_at") @db.Timestamptz(3)
+  offerEndsAt        DateTime? @map("offer_ends_at") @db.Timestamptz(3)
+
+  sortOrder Int      @default(0) @map("sort_order")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   category     ServiceCategory      @relation(fields: [categoryId], references: [id], onDelete: Restrict)
   addons       ServiceAddon[]
@@ -239,26 +260,33 @@ model ServiceHighlight {
 
 /// A fixed-price bundle of at least two services. Never hard-deleted (archive with active = false).
 model ServicePackage {
-  id              String   @id @default(cuid())
-  slug            String   @unique
-  nameAr          String   @map("name_ar")
-  nameEn          String?  @map("name_en")
-  descriptionAr   String   @map("description_ar")
-  descriptionEn   String?  @map("description_en")
+  id              String    @id @default(cuid())
+  slug            String    @unique
+  nameAr          String    @map("name_ar")
+  nameEn          String?   @map("name_en")
+  descriptionAr   String    @map("description_ar")
+  descriptionEn   String?   @map("description_en")
   /// Short marketing label (e.g. الأكثر اختياراً). Do not embed prices here.
-  badgeAr         String?  @map("badge_ar")
-  badgeEn         String?  @map("badge_en")
+  badgeAr         String?   @map("badge_ar")
+  badgeEn         String?   @map("badge_en")
   /// VAT-inclusive SAR.
-  price           Decimal  @db.Decimal(12, 2)
+  price           Decimal   @db.Decimal(12, 2)
   /// VAT-inclusive SAR "before discount"; null = none. Must be greater than price when set.
-  originalPrice   Decimal? @map("original_price") @db.Decimal(12, 2)
+  originalPrice   Decimal?  @map("original_price") @db.Decimal(12, 2)
   /// Set by the admin; independent of the sum of service durations.
-  durationMinutes Int      @map("duration_minutes")
-  featured        Boolean  @default(false)
-  active          Boolean  @default(true)
-  sortOrder       Int      @default(0) @map("sort_order")
-  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt       DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+  durationMinutes Int       @map("duration_minutes")
+  featured        Boolean   @default(false)
+  active          Boolean   @default(true)
+  sortOrder       Int       @default(0) @map("sort_order")
+  /// Site redesign: image shown on the storefront (absolute URL or /uploads/... path); null = the site's default image.
+  imageUrl        String?   @map("image_url")
+  /// Site redesign: optional offer window for the strike-through price. Outside it the storefront shows no
+  /// originalPrice/savings (the price itself is unchanged). Null bounds = open-ended.
+  offerStartsAt   DateTime? @map("offer_starts_at") @db.Timestamptz(3)
+  offerEndsAt     DateTime? @map("offer_ends_at") @db.Timestamptz(3)
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   items    ServicePackageItem[]
   bookings Booking[]
@@ -306,6 +334,8 @@ model Staff {
   bioAr          String?   @map("bio_ar")
   /// Percent of the service amount (default 30). Admin-editable; read-only for the staff member. Earnings: W4.
   commissionRate Decimal   @default(30) @map("commission_rate") @db.Decimal(5, 2)
+  /// Dashboard: most active bookings per day for this specialist (null = no limit).
+  maxDailyBookings Int?    @map("max_daily_bookings")
   active         Boolean   @default(true)
   deactivatedAt  DateTime? @map("deactivated_at") @db.Timestamptz(3)
   createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
@@ -319,6 +349,7 @@ model Staff {
   timeOff            StaffTimeOff[]
   bookings           Booking[]
   commissions        Commission[]
+  reviews            Review[]
 
   @@index([branchId, active])
   @@map("staff")
@@ -465,6 +496,9 @@ model BranchHours {
 enum BookingStatus {
   PENDING
   CONFIRMED
+  /// Dashboard: the specialist is on her way / the session has started.
+  ON_THE_WAY
+  IN_PROGRESS
   COMPLETED
   CANCELLED
   NO_SHOW
@@ -506,6 +540,9 @@ model Booking {
   /// Full P1 engine breakdown (auditable). No personal data.
   pricingBreakdown       Json                 @map("pricing_breakdown")
   customerNotes          String?              @map("customer_notes")
+  /// Site: the saved address chosen at booking (may be deleted later) and a copy of it as it was then.
+  addressId              String?              @map("address_id")
+  addressSnapshot        Json?                @map("address_snapshot")
   cancelledAt            DateTime?            @map("cancelled_at") @db.Timestamptz(3)
   cancelledByUserId      String?              @map("cancelled_by_user_id")
   cancellationReason     String?              @map("cancellation_reason")
@@ -514,6 +551,9 @@ model Booking {
   /// P5: sum of CONFIRMED payments and the derived payment status (separate from the booking status).
   paidAmount             Decimal              @default(0) @map("paid_amount") @db.Decimal(12, 2)
   paymentStatus          BookingPaymentStatus @default(UNPAID) @map("payment_status")
+  /// Dashboard: channel the booking came from, and the admin who entered it (null = the customer herself).
+  source                 BookingSource        @default(WEBSITE)
+  createdByUserId        String?              @map("created_by_user_id")
   createdAt              DateTime             @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt              DateTime             @updatedAt @map("updated_at") @db.Timestamptz(3)
 
@@ -533,6 +573,7 @@ model Booking {
   @@index([staffId, date])
   @@index([customerId, createdAt])
   @@index([status, date])
+  @@index([source, createdAt])
   @@map("bookings")
 }
 
@@ -817,6 +858,8 @@ model Review {
   bookingId         String       @unique @map("booking_id")
   customerId        String       @map("customer_id")
   serviceId         String       @map("service_id")
+  /// Dashboard: the specialist who did the booking (copied from the booking).
+  staffId           String?      @map("staff_id")
   /// 1..5, enforced by the CHECK constraint reviews_rating_range (migration) and the DTO.
   rating            Int
   /// Optional, at most 1000 characters (application-level).
@@ -830,8 +873,10 @@ model Review {
   booking  Booking @relation(fields: [bookingId], references: [id], onDelete: Restrict)
   customer User    @relation("CustomerReviews", fields: [customerId], references: [id], onDelete: Restrict)
   service  Service @relation(fields: [serviceId], references: [id], onDelete: Restrict)
+  staff    Staff?  @relation(fields: [staffId], references: [id], onDelete: SetNull)
 
   @@index([serviceId, status])
+  @@index([staffId, status])
   @@index([status, createdAt])
   @@index([customerId, createdAt])
   @@map("reviews")
@@ -968,4 +1013,142 @@ model RateLimitHit {
 
   @@index([expiresAt])
   @@map("rate_limit_hits")
+}
+
+/// Site: a customer's saved addresses (used to prefill and snapshot the booking address).
+model CustomerAddress {
+  id             String   @id @default(cuid())
+  customerId     String   @map("customer_id")
+  labelAr        String   @map("label_ar")
+  cityId         String   @map("city_id")
+  neighborhoodId String?  @map("neighborhood_id")
+  /// Street, building, floor, landmarks.
+  details        String
+  mapUrl         String?  @map("map_url")
+  latitude       Decimal? @db.Decimal(9, 6)
+  longitude      Decimal? @db.Decimal(9, 6)
+  isDefault      Boolean  @default(false) @map("is_default")
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  customer User @relation(fields: [customerId], references: [id], onDelete: Cascade)
+
+  @@index([customerId])
+  @@map("customer_addresses")
+}
+
+/// Site: a customer's favourite service or package (exactly one of the two).
+model CustomerFavorite {
+  id         String   @id @default(cuid())
+  customerId String   @map("customer_id")
+  serviceId  String?  @map("service_id")
+  packageId  String?  @map("package_id")
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  customer User @relation(fields: [customerId], references: [id], onDelete: Cascade)
+
+  @@unique([customerId, serviceId])
+  @@unique([customerId, packageId])
+  @@map("customer_favorites")
+}
+
+enum ContactMessageStatus {
+  NEW
+  READ
+  REPLIED
+  ARCHIVED
+}
+
+/// Site: "contact us" form messages, handled by the admin.
+model ContactMessage {
+  id         String               @id @default(cuid())
+  /// Set when the sender was signed in as a customer.
+  customerId String?              @map("customer_id")
+  name       String
+  phone      String
+  email      String?
+  subject    String?
+  message    String
+  /// Dashboard: a complaint may point at one of the sender's bookings.
+  kind       ContactMessageKind   @default(INQUIRY)
+  bookingId  String?              @map("booking_id")
+  status     ContactMessageStatus @default(NEW)
+  adminNote  String?              @map("admin_note")
+  createdAt  DateTime             @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt  DateTime             @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  customer User? @relation(fields: [customerId], references: [id], onDelete: SetNull)
+
+  @@index([status, createdAt])
+  @@index([kind, status])
+  @@map("contact_messages")
+}
+
+enum GiftCardOrderStatus {
+  REQUESTED
+  ISSUED
+  CANCELLED
+}
+
+/// Site: a gift card request from the storefront. No online payment yet: the admin contacts the buyer, takes
+/// payment manually, issues the gift card (existing gift-cards module) and links it here.
+model GiftCardOrder {
+  id             String              @id @default(cuid())
+  customerId     String?             @map("customer_id")
+  amount         Decimal             @db.Decimal(12, 2)
+  senderName     String              @map("sender_name")
+  senderPhone    String              @map("sender_phone")
+  senderEmail    String?             @map("sender_email")
+  recipientName  String              @map("recipient_name")
+  recipientPhone String?             @map("recipient_phone")
+  message        String?
+  status         GiftCardOrderStatus @default(REQUESTED)
+  giftCardId     String?             @unique @map("gift_card_id")
+  adminNote      String?             @map("admin_note")
+  createdAt      DateTime            @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime            @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  customer User? @relation(fields: [customerId], references: [id], onDelete: SetNull)
+
+  @@index([status, createdAt])
+  @@map("gift_card_orders")
+}
+
+/// Site: editable storefront content blocks (FAQ, about, policies). `body` is JSON whose shape depends on the key.
+model SiteContent {
+  key       String   @id
+  bodyAr    Json     @map("body_ar")
+  bodyEn    Json?    @map("body_en")
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@map("site_contents")
+}
+
+/// Dashboard: where a booking came from.
+enum BookingSource {
+  WEBSITE
+  DASHBOARD
+  PHONE
+  WHATSAPP
+  INSTAGRAM
+}
+
+enum ContactMessageKind {
+  INQUIRY
+  COMPLAINT
+}
+
+/// Dashboard: internal notes on a customer (admins only).
+model CustomerNote {
+  id           String   @id @default(cuid())
+  customerId   String   @map("customer_id")
+  authorUserId String   @map("author_user_id")
+  body         String
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  customer User @relation("CustomerNotes", fields: [customerId], references: [id], onDelete: Cascade)
+  author   User @relation("CustomerNoteAuthors", fields: [authorUserId], references: [id], onDelete: Restrict)
+
+  @@index([customerId, createdAt])
+  @@map("customer_notes")
 }

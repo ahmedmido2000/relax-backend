@@ -1,3 +1,5 @@
+import { AccountService } from '../account/account.service.js';
+import type { AddressDto } from '../account/dto/account.dto.js';
 import { HttpStatus, Injectable, Optional } from '@nestjs/common';
 import { CustomerNotifier, type CustomerEvent, type CustomerEventKind } from '../notifications/customer-notifier.service.js';
 import { AuditService } from '../audit/audit.service.js';
@@ -8,7 +10,8 @@ import { AppException } from '../common/app.exception.js';
 import { ErrorCode } from '../common/error-codes.js';
 import { moneyFromApi, moneyToApi } from '../common/money.js';
 import { Prisma, type Booking, type BookingAddon } from '../generated/prisma/client.js';
-import type { BookingStatus } from '../generated/prisma/enums.js';
+import type { BookingSource, BookingStatus } from '../generated/prisma/enums.js';
+import { normalizeSaudiMobile } from '../account/dto/account.dto.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { calculateOrderPricing, type AutomaticDiscountDefinition, type PricingBreakdown } from '../pricing/pricing-engine.js';
 import { creditLoyaltyIfEarned } from '../loyalty/loyalty-earning.js';
@@ -27,6 +30,8 @@ import {
 import type {
   AdminBookingDto,
   AdminBookingQueryDto,
+  AdminCreateBookingDto,
+  AdminMoveBookingDto,
   BookingQuoteDto,
   CreateBookingDto,
   CustomerBookingDto,
@@ -49,6 +54,15 @@ export const MAX_ACTIVE_BOOKINGS_PER_CUSTOMER = 3;
 export const BOOKING_CANCELLED_PAYMENT_REASON = 'تم إلغاء الحجز';
 type BookingRow = Booking & { addons: BookingAddon[] };
 
+/** Dashboard: how an admin-entered booking differs from a site booking. */
+export interface CreateOptions {
+  source?: BookingSource;
+  createdByUserId?: string;
+  /** Only this specialist (must be free). */
+  staffId?: string;
+  confirm?: boolean;
+}
+
 /** Internal: the request key was already used; the caller returns the existing booking. */
 class ReplayedRequest extends Error {}
 
@@ -68,6 +82,8 @@ export class BookingsService {
     private readonly audit: AuditService,
     /** P7: customer notifications (in-app inside the transaction, email after commit). Optional for unit tests. */
     @Optional() private readonly notifier?: CustomerNotifier,
+    /** Site: saved addresses (optional for unit tests). */
+    @Optional() private readonly account?: AccountService,
   ) {}
 
   /** Catalog data for a request (prices from the current catalog; the client never sends amounts). */
@@ -148,7 +164,7 @@ export class BookingsService {
     return { endTime: cat.endTime, durationMinutes: cat.durationMinutes, pricing: toPricingDto(p, coupon?.row.code ?? null) };
   }
 
-  async create(customer: AuthUser, dto: CreateBookingDto, now: Date = new Date()): Promise<CustomerBookingDto> {
+  async create(customer: Pick<AuthUser, 'id'> & Partial<AuthUser>, dto: CreateBookingDto, now: Date = new Date(), opts: CreateOptions = {}): Promise<CustomerBookingDto> {
     // Slice 2: a retry with the same request key returns the booking it already created (lost response, double tap).
     const requestKey = dto.requestId ?? null;
     const replay = async (): Promise<CustomerBookingDto | null> => {
@@ -158,10 +174,18 @@ export class BookingsService {
     };
     const earlier = await replay();
     if (earlier) return earlier;
+    // Site: the saved address must be the caller's and in the branch's city; the booking keeps a copy of it.
+    let address: { id: string; snapshot: AddressDto } | null = null;
+    if (dto.addressId) {
+      if (!this.account) throw new AppException(ErrorCode.ADDRESS_NOT_FOUND, HttpStatus.NOT_FOUND);
+      address = await this.account.addressSnapshot(customer.id, dto.addressId);
+      const branch = await this.prisma.branch.findUnique({ where: { id: dto.branchId }, select: { cityId: true } });
+      if (branch && branch.cityId !== address.snapshot.cityId) throw new AppException(ErrorCode.ADDRESS_CITY_MISMATCH, HttpStatus.BAD_REQUEST);
+    }
     this.assertDiscountsAllowed(dto);
     const query = { serviceId: dto.serviceId, packageId: dto.packageId, branchId: dto.branchId, date: dto.date, addonIds: dto.addonIds ?? [], startTime: dto.startTime };
     // Validates service + category, add-ons, branch + city, date window, schedules, holidays and existing bookings.
-    const candidates = [...(await this.availability.staffAvailableAt(query, now))].sort();
+    const candidates = [...(await this.availability.staffAvailableAt(query, now))].sort().filter((id) => !opts.staffId || id === opts.staffId);
     if (candidates.length === 0) throw slotUnavailable();
 
     const cat = await this.catalog(dto);
@@ -221,7 +245,9 @@ export class BookingsService {
             startsAt,
             endsAt,
             durationMinutes,
-            status: 'PENDING', // manual payment: confirmed by an admin (AGENTS.md)
+            status: opts.confirm ? 'CONFIRMED' : 'PENDING', // manual payment: confirmed by an admin (AGENTS.md)
+            source: opts.source ?? 'WEBSITE',
+            createdByUserId: opts.createdByUserId ?? null,
             paidAmount: new Prisma.Decimal(0),
             paymentStatus: 'UNPAID', // P5: updated only by confirmed manual payments
             serviceNameAr: service.nameAr,
@@ -236,6 +262,8 @@ export class BookingsService {
             totalPayable: moneyFromApi(p.totalPayable),
             pricingBreakdown: p as unknown as Prisma.InputJsonValue,
             customerNotes: dto.notes?.trim() || null,
+            addressId: address?.id ?? null,
+            addressSnapshot: address ? (address.snapshot as unknown as Prisma.InputJsonValue) : undefined,
           },
         });
         if (addons.length > 0) {
@@ -249,18 +277,20 @@ export class BookingsService {
           });
         }
         await this.audit.record(tx, {
-          actorUserId: customer.id,
+          actorUserId: opts.createdByUserId ?? customer.id,
           action: 'BOOKING_CREATED',
           entityType: 'BOOKING',
           entityId: created.id,
           after: {
-            status: 'PENDING',
+            status: created.status,
+            source: created.source,
+            ...(opts.createdByUserId ? { customerId: customer.id } : {}),
             totalPayable: p.totalPayable,
             ...(coupon ? { couponCode: coupon.row.code, discountAmount: p.discountAmount } : {}),
             ...(p.discount?.source === 'AUTOMATIC' ? { automaticDiscountId: p.discount.reference, discountAmount: p.discountAmount } : {}),
           },
         });
-        await this.notifier?.record(tx, bookingEvent('BOOKING_CREATED', created));
+        await this.notifier?.record(tx, bookingEvent(opts.confirm ? 'BOOKING_CONFIRMED' : 'BOOKING_CREATED', created));
         return created;
       }
       throw slotUnavailable();
@@ -269,7 +299,7 @@ export class BookingsService {
       if (err instanceof ReplayedRequest) return (await replay())!;
       throw err;
     }
-    await this.notifier?.email(bookingEvent('BOOKING_CREATED', booking)); // P7: only after the commit
+    await this.notifier?.email(bookingEvent(opts.confirm ? 'BOOKING_CONFIRMED' : 'BOOKING_CREATED', booking)); // P7: only after the commit
     return toCustomerDto(await this.withAddons(this.prisma, booking));
   }
 
@@ -373,21 +403,148 @@ export class BookingsService {
 
   /** W2-F4: `scope` = the caller's branch scope (undefined / 'ALL' = every branch). */
   async list(query: AdminBookingQueryDto, scope?: BranchScope): Promise<AdminBookingDto[]> {
+    const term = query.q?.trim();
+    const date = query.date
+      ? toDbDate(query.date)
+      : query.from || query.to
+        ? { ...(query.from ? { gte: toDbDate(query.from) } : {}), ...(query.to ? { lte: toDbDate(query.to) } : {}) }
+        : undefined;
     const rows = await this.prisma.booking.findMany({
-      where: { status: query.status, branchId: scopedBranchFilter(scope, query.branchId), date: query.date ? toDbDate(query.date) : undefined },
+      where: {
+        status: query.status,
+        branchId: scopedBranchFilter(scope, query.branchId),
+        date,
+        staffId: query.staffId,
+        customerId: query.customerId,
+        source: query.source,
+        ...(query.kind === 'PACKAGE' ? { packageId: { not: null } } : query.kind === 'SERVICE' ? { packageId: null } : {}),
+        ...(term
+          ? { customer: { OR: [{ name: { contains: term, mode: 'insensitive' } }, { email: { contains: term, mode: 'insensitive' } }, { phone: { contains: term } }] } }
+          : {}),
+      },
       orderBy: { startsAt: 'asc' },
       take: 200,
     });
+    return this.toAdminDtos(rows);
+  }
+
+  private async toAdminDtos(rows: Booking[]): Promise<AdminBookingDto[]> {
     const contacts = await this.customerContacts(rows.map((r) => r.customerId));
-    return (await this.withAddonsMany(rows)).map((b) => toAdminDto(b, contacts.get(b.customerId) ?? null));
+    const staff = await this.prisma.staff.findMany({ where: { id: { in: [...new Set(rows.map((r) => r.staffId))] } }, select: { id: true, nameAr: true } });
+    const names = new Map(staff.map((s) => [s.id, s.nameAr]));
+    return (await this.withAddonsMany(rows)).map((b) => toAdminDto(b, contacts.get(b.customerId) ?? null, names.get(b.staffId) ?? null));
+  }
+
+  /**
+   * Dashboard: a booking entered by an admin (phone, WhatsApp, Instagram, walk-in). Same availability, limits and
+   * price as the site; the customer is an existing CLIENT or is found / created by phone (no password: she can't
+   * sign in with it until she registers).
+   */
+  async adminCreate(actor: AuthUser, dto: AdminCreateBookingDto, now: Date = new Date(), scope?: BranchScope): Promise<AdminBookingDto> {
+    assertInScope(scope, dto.branchId);
+    if (!!dto.customerId === !!dto.newCustomer) {
+      throw new AppException(ErrorCode.VALIDATION_FAILED, HttpStatus.BAD_REQUEST, { fields: [{ field: 'customerId', errors: ['exactlyOneOfCustomerIdOrNewCustomer'] }] });
+    }
+    let customerId: string;
+    if (dto.customerId) {
+      const c = await this.prisma.user.findUnique({ where: { id: dto.customerId }, select: { role: true, active: true } });
+      if (!c || c.role !== 'CLIENT' || !c.active) throw new AppException(ErrorCode.CUSTOMER_NOT_FOUND, HttpStatus.NOT_FOUND);
+      customerId = dto.customerId;
+    } else {
+      const phone = normalizeSaudiMobile(dto.newCustomer!.phone);
+      const existing = await this.prisma.user.findUnique({ where: { phone }, select: { id: true, role: true, active: true } });
+      if (existing && (existing.role !== 'CLIENT' || !existing.active)) throw new AppException(ErrorCode.PHONE_TAKEN, HttpStatus.CONFLICT);
+      customerId = existing?.id ?? (await this.prisma.$transaction(async (tx) => {
+        const u = await tx.user.create({ data: { name: dto.newCustomer!.name, phone, role: 'CLIENT' }, select: { id: true } });
+        await this.audit.record(tx, { actorUserId: actor.id, action: 'CUSTOMER_CREATED_BY_ADMIN', entityType: 'USER', entityId: u.id, after: { source: dto.source } });
+        return u;
+      })).id;
+    }
+    const { customerId: _c, newCustomer: _n, staffId, source, confirm, ...booking } = dto;
+    if (dto.addressId && !this.account) throw new AppException(ErrorCode.ADDRESS_NOT_FOUND, HttpStatus.NOT_FOUND);
+    const created = await this.create({ id: customerId }, booking, now, { source, createdByUserId: actor.id, staffId, confirm });
+    return this.get(created.id);
+  }
+
+  /**
+   * Dashboard: move an active booking (new date / time) and/or give it to another specialist. The new specialist and
+   * time go through the same availability checks (the booking itself does not block its own time) under staff locks.
+   */
+  async adminMove(actor: AuthUser, id: string, dto: AdminMoveBookingDto, now: Date = new Date(), scope?: BranchScope): Promise<AdminBookingDto> {
+    const booking = await this.prisma.booking.findUnique({ where: { id } });
+    if (!booking) throw notFound();
+    assertInScope(scope, booking.branchId);
+    if (!['PENDING', 'CONFIRMED'].includes(booking.status)) {
+      throw new AppException(ErrorCode.BOOKING_INVALID_TRANSITION, HttpStatus.CONFLICT, { from: booking.status, reason: 'NOT_MOVABLE' });
+    }
+    if (!dto.date && !dto.startTime && !dto.staffId) {
+      throw new AppException(ErrorCode.VALIDATION_FAILED, HttpStatus.BAD_REQUEST, { fields: [{ field: 'date', errors: ['nothingToChange'] }] });
+    }
+    const date = dto.date ?? fromDbDate(booking.date);
+    const startTime = dto.startTime ?? booking.startTime;
+    const addons = await this.prisma.bookingAddon.findMany({ where: { bookingId: id } });
+    const query = {
+      ...(booking.packageId ? { packageId: booking.packageId } : { serviceId: booking.serviceId }),
+      branchId: booking.branchId, date, startTime, addonIds: addons.map((a) => a.addonId), excludeBookingId: id,
+    };
+    const timeChanged = date !== fromDbDate(booking.date) || startTime !== booking.startTime;
+    const pick = (ids: string[]) =>
+      dto.staffId ? ids.filter((x) => x === dto.staffId) : [...ids].sort((a, b) => (a === booking.staffId ? -1 : b === booking.staffId ? 1 : a.localeCompare(b)));
+    const candidates = pick(await this.availability.staffAvailableAt(query, now));
+    if (candidates.length === 0) throw slotUnavailable();
+    const start = toMinutes(startTime);
+    const end = start + booking.durationMinutes;
+    const startsAt = new Date(toInstant(date, start));
+    const endsAt = new Date(toInstant(date, end));
+    let newStaffId = booking.staffId;
+    await this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM users WHERE id = ${booking.customerId} FOR UPDATE`;
+      const own = await tx.booking.findMany({
+        where: { customerId: booking.customerId, id: { not: id }, status: { in: [...ACTIVE_BOOKING_STATUSES] }, endsAt: { gte: now } },
+        select: { startsAt: true, endsAt: true },
+      });
+      if (own.some((b) => b.startsAt.getTime() < endsAt.getTime() && startsAt.getTime() < b.endsAt.getTime())) {
+        throw new AppException(ErrorCode.BOOKING_CUSTOMER_OVERLAP, HttpStatus.CONFLICT);
+      }
+      for (const staffId of candidates) {
+        await tx.$queryRaw`SELECT id FROM staff WHERE id = ${staffId} FOR UPDATE`;
+        if (!(await this.availability.staffAvailableAt(query, now)).includes(staffId)) continue;
+        const taken = await tx.booking.findMany({
+          where: { staffId, id: { not: id }, date: toDbDate(date), status: { in: [...ACTIVE_BOOKING_STATUSES] } },
+          select: { startTime: true, endTime: true },
+        });
+        if (taken.some((b) => minutesOverlap({ start, end }, { start: toMinutes(b.startTime), end: toMinutes(b.endTime) }))) continue;
+        const changed = await tx.booking.updateMany({
+          where: { id, status: booking.status, startsAt: booking.startsAt, staffId: booking.staffId },
+          data: { staffId, date: toDbDate(date), startTime, endTime: hhmm(end), startsAt, endsAt },
+        });
+        if (changed.count !== 1) throw new AppException(ErrorCode.BOOKING_INVALID_TRANSITION, HttpStatus.CONFLICT, { reason: 'CHANGED_CONCURRENTLY' });
+        newStaffId = staffId;
+        await this.audit.record(tx, {
+          actorUserId: actor.id,
+          action: 'BOOKING_REASSIGNED',
+          entityType: 'BOOKING',
+          entityId: id,
+          before: { staffId: booking.staffId, startsAt: booking.startsAt.toISOString() },
+          after: { staffId, startsAt: startsAt.toISOString(), ...(dto.reason ? { reason: dto.reason } : {}) },
+        });
+        const moved = { ...booking, date: toDbDate(date), startTime };
+        await this.notifier?.record(tx, bookingEvent(timeChanged ? 'BOOKING_RESCHEDULED' : 'BOOKING_STAFF_CHANGED', moved));
+        return;
+      }
+      throw slotUnavailable();
+    });
+    if (timeChanged || newStaffId !== booking.staffId) {
+      await this.notifier?.email(bookingEvent(timeChanged ? 'BOOKING_RESCHEDULED' : 'BOOKING_STAFF_CHANGED', { ...booking, date: toDbDate(date), startTime }));
+    }
+    return this.get(id);
   }
 
   async get(id: string, scope?: BranchScope): Promise<AdminBookingDto> {
     const row = await this.prisma.booking.findUnique({ where: { id } });
     if (!row) throw notFound();
     assertInScope(scope, row.branchId);
-    const contacts = await this.customerContacts([row.customerId]);
-    return toAdminDto(await this.withAddons(this.prisma, row), contacts.get(row.customerId) ?? null);
+    return (await this.toAdminDtos([row]))[0]!;
   }
 
   /** Admin views only: customer name, email and phone by user id (missing accounts are simply absent). */
@@ -450,7 +607,7 @@ export class BookingsService {
   }
 
   /**
-   * CONFIRMED -> COMPLETED | NO_SHOW on the caller's own booking, after its start time. The update is conditional on
+   * Staff transitions (STAFF_TRANSITIONS) on the caller's own booking; COMPLETED / NO_SHOW only after its start time. The update is conditional on
    * the booking still being this staff member's CONFIRMED booking, so concurrent admin/staff changes conflict (409).
    */
   async updateStatusAsStaff(actor: AuthUser, id: string, to: BookingStatus, now: Date = new Date()): Promise<StaffBookingDto> {
@@ -460,7 +617,7 @@ export class BookingsService {
     const problem = checkStaffTransition(row.status, to, row.startsAt, now);
     if (problem) throw new AppException(ErrorCode.BOOKING_INVALID_TRANSITION, HttpStatus.CONFLICT, { from: row.status, to, reason: problem });
     await this.prisma.$transaction(async (tx) => {
-      const changed = await tx.booking.updateMany({ where: { id, staffId, status: 'CONFIRMED' }, data: { status: to } });
+      const changed = await tx.booking.updateMany({ where: { id, staffId, status: row.status }, data: { status: to } });
       if (changed.count !== 1) throw new AppException(ErrorCode.BOOKING_INVALID_TRANSITION, HttpStatus.CONFLICT, { reason: 'CHANGED_CONCURRENTLY' });
       // F5: same rule for staff completion.
       if (to === 'COMPLETED') await creditLoyaltyIfEarned(tx, this.audit, id, actor.id);
@@ -510,6 +667,7 @@ export class BookingsService {
         branchId: b.branchId,
         addons: b.addons.map((a) => ({ nameAr: a.nameAr, durationMinutes: a.durationMinutes })),
         customerNotes: b.customerNotes,
+        address: (b.addressSnapshot as Record<string, unknown> | null) ?? null,
         customer: { name: c?.name ?? '', phone: c?.phone ?? null },
       };
     });
@@ -565,6 +723,7 @@ const CUSTOMER_EVENT_FOR_STATUS: Partial<Record<BookingStatus, CustomerEventKind
   CONFIRMED: 'BOOKING_CONFIRMED',
   CANCELLED: 'BOOKING_CANCELLED',
   COMPLETED: 'BOOKING_COMPLETED',
+  ON_THE_WAY: 'BOOKING_ON_THE_WAY',
 };
 
 function bookingEvent(kind: CustomerEventKind, b: Booking): CustomerEvent {
@@ -623,6 +782,7 @@ function toCustomerDto(b: BookingRow): CustomerBookingDto {
       totalPayable: moneyToApi(b.totalPayable),
     },
     customerNotes: b.customerNotes,
+    address: (b.addressSnapshot as Record<string, unknown> | null) ?? null,
     cancelledAt: b.cancelledAt ? b.cancelledAt.toISOString() : null,
     cancellationFeePercent: b.cancellationFeePercent,
     paymentStatus: b.paymentStatus,
@@ -631,9 +791,12 @@ function toCustomerDto(b: BookingRow): CustomerBookingDto {
   };
 }
 
-function toAdminDto(b: BookingRow, customer: CustomerContactDto | null): AdminBookingDto {
+function toAdminDto(b: BookingRow, customer: CustomerContactDto | null, staffName: string | null): AdminBookingDto {
   return {
     ...toCustomerDto(b),
+    source: b.source,
+    createdByUserId: b.createdByUserId,
+    staffName,
     customerId: b.customerId,
     staffId: b.staffId,
     cancelledByUserId: b.cancelledByUserId,

@@ -5,7 +5,7 @@ import type { ThrottlerStorageRecord } from '@nestjs/throttler/dist/throttler-st
 import { PrismaService } from '../prisma/prisma.service.js';
 
 /** Throttlers whose counters must be shared by every API instance (security limits). */
-export const SHARED_THROTTLERS: ReadonlySet<string> = new Set(['login', 'giftCard']);
+export const SHARED_THROTTLERS: ReadonlySet<string> = new Set(['login', 'giftCard', 'publicForm']);
 
 interface Row {
   hits: number;

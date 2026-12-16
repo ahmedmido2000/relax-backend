@@ -43,6 +43,7 @@ export interface StaffAdminDto {
   serviceIds: string[];
   services: { id: string; nameAr: string; active: boolean }[];
   commissionRate: number;
+  maxDailyBookings: number | null;
   active: boolean;
   deactivatedAt: string | null;
   account: { userId: string; email: string | null; active: boolean; mustChangePassword: boolean; lastLoginAt: string | null } | null;
@@ -79,6 +80,7 @@ export function toStaffAdminDto(s: StaffRow): StaffAdminDto {
     serviceIds: s.services.map((x) => x.serviceId),
     services: s.services.map((x) => ({ id: x.service.id, nameAr: x.service.nameAr, active: x.service.active })),
     commissionRate: s.commissionRate.toNumber(),
+    maxDailyBookings: s.maxDailyBookings,
     active: s.active,
     deactivatedAt: s.deactivatedAt?.toISOString() ?? null,
     account: s.user
@@ -122,6 +124,7 @@ function profileSnapshot(s: StaffRow) {
     bioAr: s.bioAr,
     branchId: s.branchId,
     commissionRate: s.commissionRate.toNumber(),
+    maxDailyBookings: s.maxDailyBookings,
   };
 }
 
@@ -182,6 +185,7 @@ export class StaffService {
           bioAr: optionalText(dto.bioAr) ?? null,
           branchId: dto.branchId ?? null,
           commissionRate: dto.commissionRate ?? undefined,
+          maxDailyBookings: dto.maxDailyBookings ?? null,
           services: { create: serviceIds.map((serviceId) => ({ serviceId })) },
         },
         include: staffInclude,
@@ -220,6 +224,7 @@ export class StaffService {
           bioAr: optionalText(dto.bioAr),
           branchId: dto.branchId === undefined ? undefined : dto.branchId,
           commissionRate: dto.commissionRate,
+          maxDailyBookings: dto.maxDailyBookings,
         },
         include: staffInclude,
       });

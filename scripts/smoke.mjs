@@ -17,7 +17,7 @@ async function call(method, path, { token, body } = {}) {
     body: body ? JSON.stringify(body) : undefined,
   });
   const json = await res.json().catch(() => null);
-  return { status: res.status, json };
+  return { status: res.status, json, setCookie: res.headers.getSetCookie?.() ?? [] };
 }
 
 async function check(name, fn) {
@@ -76,7 +76,8 @@ await check('PATCH /branches without token -> 401 UNAUTHENTICATED', async () => 
 const login = await call('POST', '/auth/login', {
   body: { email: process.env.SEED_ADMIN_EMAIL, password: process.env.SEED_ADMIN_PASSWORD },
 });
-const token = login.json?.accessToken;
+// The JWT travels only in the httpOnly session cookie (never in the body); Bearer with the same JWT stays accepted.
+const token = login.setCookie.map((c) => c.split(';')[0]).find((c) => c.startsWith('relax_session='))?.slice('relax_session='.length);
 
 await check('admin login -> token + ADMIN user, GET /auth/me works', async () => {
   assert.equal(login.status, 200);
@@ -493,11 +494,11 @@ await check('GET /service-categories: public sees active only, admin token sees 
   assert.ok(pub.json.every((c) => c.active === true));
   assert.ok(admin.json.length >= pub.json.length);
   for (const c of pub.json) {
-    assert.deepEqual(Object.keys(c).sort(), ['active', 'id', 'nameAr', 'nameEn', 'slug', 'sortOrder'], 'public shape unchanged');
+    assert.deepEqual(Object.keys(c).sort(), ['active', 'groupKey', 'id', 'imageUrl', 'nameAr', 'nameEn', 'slug', 'sortOrder'], 'public shape (site: + groupKey, imageUrl)');
   }
   for (const c of admin.json) {
     // Admin shape = public fields + service counts (S4).
-    assert.deepEqual(Object.keys(c).sort(), ['active', 'activeServicesCount', 'id', 'nameAr', 'nameEn', 'servicesCount', 'slug', 'sortOrder']);
+    assert.deepEqual(Object.keys(c).sort(), ['active', 'activeServicesCount', 'groupKey', 'id', 'imageUrl', 'nameAr', 'nameEn', 'servicesCount', 'slug', 'sortOrder']);
     assert.ok(hasArabic(c.nameAr));
   }
   assert.ok(pub.json.some((c) => c.id === 'cat-royal-bath' && c.nameAr === 'الحمام الملكي'));

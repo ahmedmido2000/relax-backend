@@ -21,6 +21,9 @@ export class PackageDto {
   @ApiProperty({ type: String, nullable: true }) descriptionEn!: string | null;
   @ApiProperty({ type: String, nullable: true }) badgeEn!: string | null;
   @ApiProperty() sortOrder!: number;
+  @ApiProperty({ type: String, nullable: true }) imageUrl!: string | null;
+  @ApiProperty({ type: String, nullable: true, description: 'Public: null outside the offer window' }) offerStartsAt!: string | null;
+  @ApiProperty({ type: String, nullable: true, description: 'Public: null outside the offer window. Show a countdown only when set.' }) offerEndsAt!: string | null;
 }
 
 export class PackageServiceDto {

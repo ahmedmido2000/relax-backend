@@ -1,5 +1,5 @@
 import { ApiProperty, ApiPropertyOptional, PartialType } from '@nestjs/swagger';
-import { IsBoolean, IsOptional, IsString, Matches, MaxLength, MinLength } from 'class-validator';
+import { IsBoolean, IsInt, IsOptional, IsString, Matches, Max, MaxLength, Min, MinLength } from 'class-validator';
 import { Trim } from '../../common/validation.js';
 
 /** Saudi landline or mobile in E.164, e.g. +966112345678 or +966501234567. */
@@ -57,6 +57,13 @@ export class CreateBranchDto {
   @IsOptional()
   @IsBoolean()
   active?: boolean;
+
+  @ApiPropertyOptional({ type: Number, nullable: true, description: 'Most active bookings per day for the branch; null = no limit' })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(1000)
+  maxDailyBookings?: number | null;
 }
 
 export class UpdateBranchDto extends PartialType(CreateBranchDto) {}
@@ -79,4 +86,5 @@ export class BranchDto {
   @ApiProperty() workingHoursSummary!: string;
   @ApiProperty({ type: String, nullable: true }) workingHoursSummaryEn!: string | null;
   @ApiProperty({ description: 'Number of active staff assigned to the branch' }) staffCount!: number;
+  @ApiProperty({ type: Number, nullable: true, description: 'Admin only' }) maxDailyBookings?: number | null;
 }

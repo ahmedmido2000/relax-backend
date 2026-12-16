@@ -28,6 +28,7 @@ const row = (over: Record<string, unknown> = {}) => ({
   active: true,
   createdAt: new Date('2026-11-19T08:00:00Z'),
   lastLoginAt: null,
+  deletedAt: null,
   _count: { customerBookings: 2 },
   ...over,
 });
@@ -43,7 +44,7 @@ function stub(rows: Record<string, unknown>[] = [row()], total = rows.length) {
     { get: (target, prop: string) => (prop in target ? (target as any)[prop] : () => { writes.push(prop); throw new Error(`unexpected user.${prop}`); }) },
   );
   const prisma = { user, $transaction: (ops: Promise<unknown>[]) => Promise.all(ops) };
-  return { service: new CustomersService(prisma as never), calls, writes };
+  return { service: new CustomersService(prisma as never, {} as never), calls, writes };
 }
 
 const query = (v: Record<string, unknown>) => appValidationPipe.transform(v, { type: 'query', metatype: CustomerListQueryDto }) as Promise<CustomerListQueryDto>;
@@ -55,7 +56,7 @@ await check('route: GET /customers is ADMIN-only, not public, and has no write h
   assert.ok(!r.getAllAndOverride(IS_PUBLIC_KEY, [handler, CustomersController]));
   assert.equal(Reflect.getMetadata('path', CustomersController), 'customers');
   const handlers = Object.getOwnPropertyNames(CustomersController.prototype).filter((n) => n !== 'constructor');
-  assert.deepEqual(handlers, ['list']);
+  assert.deepEqual(handlers, ['list', 'get', 'update', 'notes', 'addNote', 'deleteNote']);
   assert.equal(Reflect.getMetadata('method', handler), 0, 'RequestMethod.GET');
 });
 
@@ -103,11 +104,11 @@ await check('privacy: only needed columns are selected; response has no hash, to
   const { service, calls } = stub([row({ passwordHash: '$argon2id$secret', tokenVersion: 7, mustChangePassword: false, role: 'CLIENT' })]);
   const res = await service.list({});
   const select = calls[1]!.args.select;
-  assert.deepEqual(Object.keys(select).sort(), ['_count', 'active', 'createdAt', 'email', 'emailVerifiedAt', 'id', 'lastLoginAt', 'name', 'phone']);
+  assert.deepEqual(Object.keys(select).sort(), ['_count', 'active', 'createdAt', 'deletedAt', 'email', 'emailVerifiedAt', 'id', 'lastLoginAt', 'name', 'phone']);
   assert.deepEqual(select._count, { select: { customerBookings: true } });
   assert.deepEqual(res.items, [{
     id: 'cust-1', name: 'نورة', email: 'noura@example.test', phone: null, emailVerified: true, active: true,
-    createdAt: '2026-11-19T08:00:00.000Z', lastLoginAt: null, bookingsCount: 2,
+    createdAt: '2026-11-19T08:00:00.000Z', lastLoginAt: null, bookingsCount: 2, deletedAt: null,
   }]);
   const json = JSON.stringify(res);
   for (const secret of ['passwordHash', 'argon2', 'tokenVersion', 'mustChangePassword', 'role']) assert.ok(!json.includes(secret), secret);

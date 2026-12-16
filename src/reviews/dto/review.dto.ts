@@ -32,6 +32,7 @@ export class ModerateReviewDto {
 export class AdminReviewQueryDto {
   @ApiPropertyOptional({ enum: ReviewStatus }) @IsOptional() @IsIn(Object.values(ReviewStatus)) status?: ReviewStatus;
   @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(64) serviceId?: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(64) staffId?: string;
 }
 
 export class PublicReviewQueryDto {
@@ -55,6 +56,7 @@ export class AdminReviewDto extends ReviewDto {
   @ApiProperty() customerId!: string;
   @ApiProperty({ type: String, nullable: true, description: 'Full account name (admin only)' }) customerName!: string | null;
   @ApiProperty({ type: String, nullable: true }) serviceNameAr!: string | null;
+  @ApiProperty({ type: String, nullable: true, description: 'Specialist of the booking' }) staffId!: string | null;
   @ApiProperty({ type: String, nullable: true }) moderatedAt!: string | null;
   @ApiProperty({ type: String, nullable: true }) moderatedByUserId!: string | null;
 }
@@ -68,4 +70,14 @@ export class PublicReviewDto {
   @ApiProperty() rating!: number;
   @ApiProperty({ type: String, nullable: true }) comment!: string | null;
   @ApiProperty() createdAt!: string;
+}
+
+/** Dashboard: GET /reviews/staff-summary. */
+export class StaffRatingDto {
+  @ApiProperty() staffId!: string;
+  @ApiProperty() nameAr!: string;
+  @ApiProperty({ type: Number, nullable: true }) average!: number | null;
+  @ApiProperty() count!: number;
+  @ApiProperty({ type: Number, nullable: true }) publishedAverage!: number | null;
+  @ApiProperty() publishedCount!: number;
 }

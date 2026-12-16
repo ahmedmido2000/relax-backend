@@ -1,5 +1,6 @@
 import { Prisma } from '../generated/prisma/client.js';
 import { moneyToApi } from '../common/money.js';
+import { dateToApi, isOfferActive } from '../common/catalog-media.js';
 import type { PackageAdminDto, PackageDto, PackageServiceDto } from './dto/package.dto.js';
 
 /** Structural input (what the Prisma query returns), kept minimal so the mapper is testable without a database. */
@@ -18,6 +19,9 @@ export interface PackageRow {
   featured: boolean;
   active: boolean;
   sortOrder: number;
+  imageUrl?: string | null;
+  offerStartsAt?: Date | null;
+  offerEndsAt?: Date | null;
   items: {
     sortOrder: number;
     service: {
@@ -54,15 +58,18 @@ const orderedServices = (p: PackageRow) => [...p.items].sort((a, b) => a.sortOrd
  * `description` = descriptionAr, `badgeText` = badgeAr ('' when none), `serviceNames` = current service names (D6).
  * `originalPrice` is omitted when not set (same convention as services).
  */
-export function toPackageDto(p: PackageRow): PackageDto {
+export function toPackageDto(p: PackageRow, admin = false, now = new Date()): PackageDto {
   const services = orderedServices(p);
+  // Visitors only see the strike-through price / savings while the offer window is open; admins see the stored values.
+  const offerOpen = admin || isOfferActive(p.offerStartsAt ?? null, p.offerEndsAt ?? null, now);
+  const originalPrice = offerOpen ? p.originalPrice : null;
   const dto: PackageDto = {
     id: p.id,
     slug: p.slug,
     nameAr: p.nameAr,
     nameEn: p.nameEn,
     price: moneyToApi(p.price),
-    savings: packageSavings(p.price, p.originalPrice),
+    savings: packageSavings(p.price, originalPrice),
     durationMinutes: p.durationMinutes,
     serviceIds: services.map((s) => s.id),
     serviceNames: services.map((s) => s.nameAr),
@@ -73,8 +80,11 @@ export function toPackageDto(p: PackageRow): PackageDto {
     descriptionEn: p.descriptionEn,
     badgeEn: p.badgeEn,
     sortOrder: p.sortOrder,
+    imageUrl: p.imageUrl ?? null,
+    offerStartsAt: originalPrice !== null ? dateToApi(p.offerStartsAt ?? null) : null,
+    offerEndsAt: originalPrice !== null ? dateToApi(p.offerEndsAt ?? null) : null,
   };
-  if (p.originalPrice !== null) dto.originalPrice = moneyToApi(p.originalPrice);
+  if (originalPrice !== null) dto.originalPrice = moneyToApi(originalPrice);
   return dto;
 }
 
@@ -93,7 +103,7 @@ export function toPackageAdminDto(p: PackageRow): PackageAdminDto {
   }));
   const totalPrice = services.reduce((sum, s) => sum.plus(s.price), new Prisma.Decimal(0));
   return {
-    ...toPackageDto(p),
+    ...toPackageDto(p, true),
     services: serviceDtos,
     servicesTotalPrice: moneyToApi(totalPrice),
     servicesTotalDuration: services.reduce((sum, s) => sum + s.durationMinutes, 0),

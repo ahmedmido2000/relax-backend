@@ -1,3 +1,4 @@
+import { assertOfferWindow, dateFromApi } from '../common/catalog-media.js';
 import { HttpStatus, Injectable } from '@nestjs/common';
 import type { AuthUser } from '../auth/auth.decorators.js';
 import { AppException } from '../common/app.exception.js';
@@ -52,7 +53,7 @@ export class PackagesService {
       orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }],
     });
     if (isAdmin(user)) return rows.map(toPackageAdminDto);
-    return rows.filter(isPackagePublic).map(toPackageDto);
+    return rows.filter(isPackagePublic).map((p) => toPackageDto(p));
   }
 
   /** By id or slug (the storefront detail route uses the slug). Hidden packages are 404 for visitors. */
@@ -72,6 +73,7 @@ export class PackagesService {
   async create(dto: CreatePackageDto): Promise<PackageAdminDto> {
     const originalPrice = dto.originalPrice ?? null;
     this.assertOriginalPrice(dto.price, originalPrice);
+    assertOfferWindow(dateFromApi(dto.offerStartsAt) ?? null, dateFromApi(dto.offerEndsAt) ?? null);
     // Service and activation rules are checked before the slug, so a refused activation never depends on the slug.
     const services = await this.loadServices(this.prisma, dto.serviceIds);
     const active = dto.active ?? true;
@@ -100,6 +102,9 @@ export class PackagesService {
           featured: dto.featured ?? false,
           active,
           sortOrder,
+          imageUrl: dto.imageUrl ?? null,
+          offerStartsAt: dateFromApi(dto.offerStartsAt) ?? null,
+          offerEndsAt: dateFromApi(dto.offerEndsAt) ?? null,
           items: { create: dto.serviceIds.map((serviceId, i) => ({ serviceId, sortOrder: i + 1 })) },
         },
         include: packageInclude,
@@ -130,6 +135,12 @@ export class PackagesService {
           const originalPrice =
             dto.originalPrice === undefined ? (existing.originalPrice?.toNumber() ?? null) : dto.originalPrice;
           this.assertOriginalPrice(price, originalPrice);
+        }
+        if (dto.offerStartsAt !== undefined || dto.offerEndsAt !== undefined) {
+          assertOfferWindow(
+            dto.offerStartsAt === undefined ? existing.offerStartsAt : dateFromApi(dto.offerStartsAt)!,
+            dto.offerEndsAt === undefined ? existing.offerEndsAt : dateFromApi(dto.offerEndsAt)!,
+          );
         }
 
         const servicesChanged = dto.serviceIds !== undefined;
@@ -165,6 +176,9 @@ export class PackagesService {
             featured: dto.featured,
             active: dto.active,
             sortOrder: dto.sortOrder,
+            imageUrl: dto.imageUrl,
+            offerStartsAt: dateFromApi(dto.offerStartsAt),
+            offerEndsAt: dateFromApi(dto.offerEndsAt),
           },
           include: packageInclude,
         });

@@ -49,6 +49,8 @@ export class ServiceCategoriesService {
         nameEn: optionalText(dto.nameEn) ?? null,
         sortOrder,
         active: dto.active ?? true,
+        groupKey: dto.groupKey ?? null,
+        imageUrl: dto.imageUrl ?? null,
       },
     });
     return this.toAdminDto(created);
@@ -80,6 +82,8 @@ export class ServiceCategoriesService {
         nameEn: optionalText(dto.nameEn),
         sortOrder: dto.sortOrder,
         active: dto.active,
+        groupKey: dto.groupKey,
+        imageUrl: dto.imageUrl,
       },
     });
     return this.toAdminDto(updated);
@@ -114,5 +118,5 @@ export class ServiceCategoriesService {
 }
 
 function toPublicDto(c: ServiceCategory): ServiceCategoryDto {
-  return { id: c.id, slug: c.slug, nameAr: c.nameAr, nameEn: c.nameEn, sortOrder: c.sortOrder, active: c.active };
+  return { id: c.id, slug: c.slug, nameAr: c.nameAr, nameEn: c.nameEn, sortOrder: c.sortOrder, active: c.active, groupKey: c.groupKey, imageUrl: c.imageUrl };
 }

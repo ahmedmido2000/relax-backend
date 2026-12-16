@@ -31,6 +31,9 @@ import { AutomaticDiscountsModule } from './automatic-discounts/automatic-discou
 import { LoyaltyModule } from './loyalty/loyalty.module.js';
 import { WalletModule } from './wallet/wallet.module.js';
 import { GiftCardsModule } from './gift-cards/gift-cards.module.js';
+import { AccountModule } from './account/account.module.js';
+import { SiteModule } from './site/site.module.js';
+import { ReportsModule } from './reports/reports.module.js';
 
 @Module({
   imports: [
@@ -46,6 +49,9 @@ import { GiftCardsModule } from './gift-cards/gift-cards.module.js';
     AuditModule,
     NotificationsModule,
     AuthModule,
+    AccountModule,
+    SiteModule,
+    ReportsModule,
     CitiesModule,
     BranchesModule,
     ServicesModule,

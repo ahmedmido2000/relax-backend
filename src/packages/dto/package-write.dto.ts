@@ -14,6 +14,7 @@ import {
   Min,
   MinLength,
 } from 'class-validator';
+import { ImageUrlField, OfferDateField } from '../../common/catalog-media.js';
 import { Trim } from '../../common/validation.js';
 
 const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
@@ -111,6 +112,15 @@ export class CreatePackageDto {
   @Min(0)
   @Max(10000)
   sortOrder?: number;
+
+  @ImageUrlField()
+  imageUrl?: string | null;
+
+  @OfferDateField('Offer start for the strike-through price; null = no start bound')
+  offerStartsAt?: string | null;
+
+  @OfferDateField('Offer end; after it the storefront hides originalPrice/savings; null = no end')
+  offerEndsAt?: string | null;
 }
 
 /** Partial update. `serviceIds`, when sent, replaces the whole ordered list (in one transaction). */

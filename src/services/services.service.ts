@@ -9,6 +9,10 @@ import type { Prisma } from '../generated/prisma/client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import type { CreateServiceDto, ServiceDto, UpdateServiceDto } from './dto/service.dto.js';
 import { toHighlightDto } from './service-highlights.service.js';
+import { assertOfferWindow, dateFromApi, dateToApi, isOfferActive } from '../common/catalog-media.js';
+
+/** Popularity window for `bookingsCount`. */
+const POPULARITY_DAYS = 90;
 
 const serviceInclude = {
   category: true,
@@ -33,7 +37,20 @@ export class ServicesService {
       include: serviceInclude,
       orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }],
     });
-    return services.map((s) => toServiceDto(s, canSeeInactive(user)));
+    const counts = await this.bookingCounts(services.map((s) => s.id));
+    return services.map((s) => toServiceDto(s, canSeeInactive(user), counts.get(s.id) ?? 0));
+  }
+
+  /** Confirmed + completed bookings per service in the popularity window (package bookings excluded). */
+  private async bookingCounts(serviceIds: string[]): Promise<Map<string, number>> {
+    if (serviceIds.length === 0) return new Map();
+    const since = new Date(Date.now() - POPULARITY_DAYS * 86_400_000);
+    const rows = await this.prisma.booking.groupBy({
+      by: ['serviceId'],
+      where: { serviceId: { in: serviceIds }, packageId: null, status: { in: ['CONFIRMED', 'COMPLETED'] }, createdAt: { gte: since } },
+      _count: { _all: true },
+    });
+    return new Map(rows.map((r) => [r.serviceId, r._count._all]));
   }
 
   async get(id: string, user?: AuthUser): Promise<ServiceDto> {
@@ -41,13 +58,15 @@ export class ServicesService {
     if (!service || (!canSeeInactive(user) && (!service.active || !service.category.active))) {
       throw new AppException(ErrorCode.SERVICE_NOT_FOUND, HttpStatus.NOT_FOUND);
     }
-    return toServiceDto(service, canSeeInactive(user));
+    const counts = await this.bookingCounts([service.id]);
+    return toServiceDto(service, canSeeInactive(user), counts.get(service.id) ?? 0);
   }
 
   async create(dto: CreateServiceDto): Promise<ServiceDto> {
     this.assertOriginalPrice(dto.price, dto.originalPrice ?? null);
     await this.assertCategory(dto.categoryId, dto.active ?? true);
     await this.assertSlugFree(dto.slug);
+    assertOfferWindow(dateFromApi(dto.offerStartsAt) ?? null, dateFromApi(dto.offerEndsAt) ?? null);
     const service = await this.prisma.service.create({
       data: {
         slug: dto.slug,
@@ -65,6 +84,9 @@ export class ServicesService {
         active: dto.active ?? true,
         accentColor: dto.accentColor,
         sortOrder: dto.sortOrder ?? 0,
+        imageUrl: dto.imageUrl ?? null,
+        offerStartsAt: dateFromApi(dto.offerStartsAt) ?? null,
+        offerEndsAt: dateFromApi(dto.offerEndsAt) ?? null,
       },
       include: serviceInclude,
     });
@@ -90,6 +112,11 @@ export class ServicesService {
       await this.assertCategory(dto.categoryId ?? existing.categoryId, dto.active ?? existing.active);
     }
     if (dto.slug && dto.slug !== existing.slug) await this.assertSlugFree(dto.slug);
+    if (dto.offerStartsAt !== undefined || dto.offerEndsAt !== undefined) {
+      const start = dto.offerStartsAt === undefined ? existing.offerStartsAt : dateFromApi(dto.offerStartsAt)!;
+      const end = dto.offerEndsAt === undefined ? existing.offerEndsAt : dateFromApi(dto.offerEndsAt)!;
+      assertOfferWindow(start ?? null, end ?? null);
+    }
 
     const service = await this.prisma.service.update({
       where: { id },
@@ -111,6 +138,9 @@ export class ServicesService {
         active: dto.active,
         accentColor: dto.accentColor,
         sortOrder: dto.sortOrder,
+        imageUrl: dto.imageUrl,
+        offerStartsAt: dateFromApi(dto.offerStartsAt),
+        offerEndsAt: dateFromApi(dto.offerEndsAt),
       },
       include: serviceInclude,
     });
@@ -144,7 +174,9 @@ export class ServicesService {
  * The additive `highlights` list carries textEn for the storefront's language choice; it is active-only
  * for the public and includes inactive rows for admins (for the management UI).
  */
-export function toServiceDto(s: ServiceWithRelations, includeInactive: boolean): ServiceDto {
+export function toServiceDto(s: ServiceWithRelations, includeInactive: boolean, bookingsCount = 0): ServiceDto {
+  // Admins see the stored offer; visitors only while the offer window is open.
+  const offerOpen = includeInactive || isOfferActive(s.offerStartsAt, s.offerEndsAt);
   const activeHighlights = s.highlights.filter((h) => h.active);
   const visibleHighlights = includeInactive ? s.highlights : activeHighlights;
   const dto: ServiceDto = {
@@ -177,8 +209,12 @@ export function toServiceDto(s: ServiceWithRelations, includeInactive: boolean):
     descriptionEn: s.descriptionEn,
     sortOrder: s.sortOrder,
     highlights: visibleHighlights.map(toHighlightDto),
+    imageUrl: s.imageUrl,
+    offerStartsAt: offerOpen && s.originalPrice !== null ? dateToApi(s.offerStartsAt) : null,
+    offerEndsAt: offerOpen && s.originalPrice !== null ? dateToApi(s.offerEndsAt) : null,
+    bookingsCount,
   };
   // Same shape as the mock: the key is absent (not null) when there is no strike-through price.
-  if (s.originalPrice !== null) dto.originalPrice = moneyToApi(s.originalPrice);
+  if (s.originalPrice !== null && offerOpen) dto.originalPrice = moneyToApi(s.originalPrice);
   return dto;
 }
