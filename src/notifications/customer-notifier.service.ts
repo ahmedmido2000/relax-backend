@@ -40,7 +40,7 @@ export function customerMessage(e: CustomerEvent): { titleAr: string; bodyAr: st
   const when = `${e.serviceNameAr} يوم ${e.date} الساعة ${e.startTime}`;
   switch (e.kind) {
     case 'BOOKING_CREATED':
-      return { titleAr: 'تم استلام حجزك', bodyAr: `استلمنا حجزك: ${when}. سنؤكده بعد مراجعة الدفع.` };
+      return { titleAr: 'تم استلام حجزك', bodyAr: `استلمنا حجزك: ${when}. طلبك بانتظار تأكيد الفريق، وسنتواصل معك لو احتجنا نعدّل الموعد.` };
     case 'BOOKING_CONFIRMED':
       return { titleAr: 'تم تأكيد حجزك', bodyAr: `تم تأكيد حجزك: ${when}.` };
     case 'BOOKING_CANCELLED':
