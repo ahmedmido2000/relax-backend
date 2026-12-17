@@ -4,6 +4,7 @@
  *   {service} {date} {time}   every booking event
  *   {fee_note}                BOOKING_CANCELLED: the cancellation fee sentence, or nothing
  *   {amount} {reason_note}    payment events
+ *   {review_link}             BOOKING_COMPLETED: the customer's booking page, where she rates the session
  */
 import type { CustomerEventKind } from './customer-notifier.service.js';
 
@@ -14,8 +15,12 @@ export interface TemplateText {
   bodyEn: string;
 }
 
+/** Gift card events (management 2026-12-17: both people are told once the admin issues the card). */
+export type GiftEventKind = 'GIFT_CARD_SENT' | 'GIFT_CARD_RECEIVED';
+export type TemplateKey = CustomerEventKind | GiftEventKind;
+
 export interface TemplateMeta {
-  key: CustomerEventKind;
+  key: TemplateKey;
   labelAr: string;
   labelEn: string;
   placeholders: string[];
@@ -27,7 +32,7 @@ const BOOKING = ['{service}', '{date}', '{time}'];
 export const TEMPLATE_EVENTS: readonly TemplateMeta[] = [
   { key: 'BOOKING_CONFIRMED', labelAr: 'تأكيد الحجز', labelEn: 'Booking confirmed', placeholders: BOOKING },
   { key: 'BOOKING_RESCHEDULED', labelAr: 'تعديل موعد الحجز', labelEn: 'Booking rescheduled', placeholders: BOOKING },
-  { key: 'BOOKING_COMPLETED', labelAr: 'انتهاء الجلسة وطلب التقييم', labelEn: 'Session completed (review request)', placeholders: BOOKING },
+  { key: 'BOOKING_COMPLETED', labelAr: 'انتهاء الجلسة وطلب التقييم', labelEn: 'Session completed (review request)', placeholders: [...BOOKING, '{review_link}'] },
   { key: 'BOOKING_REMINDER', labelAr: 'التذكير بموعد الجلسة', labelEn: 'Appointment reminder', placeholders: BOOKING },
   { key: 'BOOKING_CREATED', labelAr: 'استلام حجز جديد', labelEn: 'Booking received', placeholders: BOOKING },
   { key: 'BOOKING_STAFF_CHANGED', labelAr: 'تغيير الأخصائية', labelEn: 'Specialist changed', placeholders: BOOKING },
@@ -35,6 +40,8 @@ export const TEMPLATE_EVENTS: readonly TemplateMeta[] = [
   { key: 'BOOKING_CANCELLED', labelAr: 'إلغاء الحجز', labelEn: 'Booking cancelled', placeholders: [...BOOKING, '{fee_note}'] },
   { key: 'BOOKING_EXPIRED', labelAr: 'إلغاء تلقائي لحجز غير مؤكد', labelEn: 'Unconfirmed booking cancelled', placeholders: BOOKING },
   { key: 'PAYMENT_CONFIRMED', labelAr: 'تأكيد الدفعة', labelEn: 'Payment confirmed', placeholders: [...BOOKING, '{amount}'] },
+  { key: 'GIFT_CARD_RECEIVED', labelAr: 'وصول هدية (لصاحبة الهدية)', labelEn: 'Gift received (recipient)', placeholders: ['{recipient}', '{sender}', '{amount}', '{code}', '{expires}', '{message_note}'] },
+  { key: 'GIFT_CARD_SENT', labelAr: 'إرسال الهدية (لمن طلبتها)', labelEn: 'Gift sent (buyer)', placeholders: ['{recipient}', '{sender}', '{amount}', '{code_last4}', '{expires}'] },
   { key: 'PAYMENT_REJECTED', labelAr: 'رفض الدفعة', labelEn: 'Payment rejected', placeholders: [...BOOKING, '{amount}', '{reason_note}'] },
 ];
 
@@ -48,7 +55,19 @@ export const MAX_REMINDER_MINUTES = 48 * 60;
 const WHEN_AR = '{service} يوم {date} الساعة {time}';
 const WHEN_EN = '{service} on {date} at {time}';
 
-export const DEFAULT_TEMPLATES: Record<CustomerEventKind, TemplateText> = {
+export const DEFAULT_TEMPLATES: Record<TemplateKey, TemplateText> = {
+  GIFT_CARD_RECEIVED: {
+    titleAr: 'وصلتك هدية من {sender}',
+    bodyAr: 'أهلاً {recipient}، {sender} أهدتك بطاقة هدية من ليتس ريلاكس بقيمة {amount}.{message_note} كود البطاقة: {code} (صالح حتى {expires}). استخدميه عند الدفع في حجزك القادم.',
+    titleEn: 'You received a gift from {sender}',
+    bodyEn: 'Hi {recipient}, {sender} sent you a Let\'s Relax gift card worth {amount}.{message_note} Gift card code: {code} (valid until {expires}). Use it at checkout on your next booking.',
+  },
+  GIFT_CARD_SENT: {
+    titleAr: 'تم إرسال هديتك',
+    bodyAr: 'تم إصدار بطاقة الهدية بقيمة {amount} وإرسالها إلى {recipient}. البطاقة تنتهي بـ {code_last4} وصالحة حتى {expires}.',
+    titleEn: 'Your gift was sent',
+    bodyEn: 'The {amount} gift card was issued and sent to {recipient}. The card ends in {code_last4} and is valid until {expires}.',
+  },
   BOOKING_CREATED: {
     titleAr: 'تم استلام حجزك',
     bodyAr: `استلمنا حجزك: ${WHEN_AR}. طلبك بانتظار تأكيد الفريق، وسنتواصل معك لو احتجنا نعدّل الموعد.`,
@@ -69,9 +88,9 @@ export const DEFAULT_TEMPLATES: Record<CustomerEventKind, TemplateText> = {
   },
   BOOKING_COMPLETED: {
     titleAr: 'شكراً لزيارتك',
-    bodyAr: `اكتملت جلستك: ${WHEN_AR}. نتمنى أن تكون تجربة مريحة، ويسعدنا تقييمك للجلسة من صفحة "حجوزاتي".`,
+    bodyAr: `اكتملت جلستك: ${WHEN_AR}. نتمنى أن تكون تجربة مريحة، ويسعدنا تقييمك للجلسة من هنا: {review_link}`,
     titleEn: 'Thank you for your visit',
-    bodyEn: `Your session is complete: ${WHEN_EN}. We hope you enjoyed it, and we'd love your rating from "My bookings".`,
+    bodyEn: `Your session is complete: ${WHEN_EN}. We hope you enjoyed it, and we'd love your rating here: {review_link}`,
   },
   BOOKING_REMINDER: {
     titleAr: 'تذكير بموعدك',
@@ -119,5 +138,5 @@ export const DEFAULT_TEMPLATES: Record<CustomerEventKind, TemplateText> = {
 
 /** Fills {name} placeholders; unknown ones are left as typed. */
 export function fillTemplate(text: string, vars: Record<string, string>): string {
-  return text.replace(/\{([a-z_]+)\}/g, (m, k: string) => (k in vars ? vars[k]! : m));
+  return text.replace(/\{([a-z0-9_]+)\}/g, (m, k: string) => (k in vars ? vars[k]! : m));
 }

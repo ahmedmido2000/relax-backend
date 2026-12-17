@@ -1,4 +1,4 @@
-import { HttpStatus, Injectable, Logger } from '@nestjs/common';
+import { HttpStatus, Injectable, Logger, Optional } from '@nestjs/common';
 import { normalizeSaudiMobile } from '../account/dto/account.dto.js';
 import { AuditService } from '../audit/audit.service.js';
 import type { AuthUser } from '../auth/auth.decorators.js';
@@ -7,6 +7,7 @@ import { ErrorCode } from '../common/error-codes.js';
 import { moneyFromApi, moneyToApi } from '../common/money.js';
 import type { ContactMessage, GiftCardOrder, Prisma, SiteContent } from '../generated/prisma/client.js';
 import { GiftCardsService } from '../gift-cards/gift-cards.service.js';
+import { GiftNotifier, type GiftNoticeResult } from '../notifications/gift-notifier.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { contentShapeErrors, liveBanners } from './content-shape.js';
 import {
@@ -47,6 +48,8 @@ export class SiteService {
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
     private readonly giftCards: GiftCardsService,
+    /** Gift notices to the buyer and the recipient (optional for unit tests). */
+    @Optional() private readonly giftNotifier?: GiftNotifier,
   ) {}
 
   // ---------- Contact messages ----------
@@ -149,7 +152,7 @@ export class SiteService {
    * After the admin has collected payment: issues a gift card for the order's amount (gift-cards module: code,
    * 12-month expiry, audit) and links it. Returns the order plus the new card's code, shown to the admin once.
    */
-  async issueGiftCard(actor: AuthUser, id: string): Promise<GiftCardOrderDto & { code: string }> {
+  async issueGiftCard(actor: AuthUser, id: string): Promise<GiftCardOrderDto & { code: string } & Partial<GiftNoticeResult>> {
     const order = await this.ownGiftOrder(id);
     if (order.status !== 'REQUESTED') {
       throw new AppException(ErrorCode.GIFT_CARD_ORDER_INVALID_TRANSITION, HttpStatus.CONFLICT, { from: order.status, to: 'ISSUED' });
@@ -161,7 +164,12 @@ export class SiteService {
     await this.audit.record(this.prisma, {
       actorUserId: actor.id, action: 'GIFT_CARD_ORDER_ISSUED', entityType: 'GIFT_CARD_ORDER', entityId: id, after: { giftCardId: card.id },
     });
-    return { ...toGiftOrderDto(await this.ownGiftOrder(id)), code: card.code };
+    const notices = await this.giftNotifier?.issued({
+      orderId: order.id, customerId: order.customerId, senderName: order.senderName, senderEmail: order.senderEmail,
+      recipientName: order.recipientName, recipientPhone: order.recipientPhone, message: order.message,
+      amount: moneyToApi(order.amount), code: card.code, codeLast4: card.codeLast4, expiresOn: card.expiresOn,
+    });
+    return { ...toGiftOrderDto(await this.ownGiftOrder(id)), code: card.code, ...notices };
   }
 
   private async ownGiftOrder(id: string): Promise<GiftCardOrder> {

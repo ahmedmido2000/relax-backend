@@ -57,6 +57,11 @@ await check('an event turned on with custom text writes that text', async () => 
   assert.equal(written[0]!.bodyAr, 'تم تأكيد حجزك: مساج يوم 2026-12-20 الساعة 18:00.');
 });
 
+await check('session completed: the message carries a direct link to rate the booking', () => {
+  const m = customerMessage({ ...event, kind: 'BOOKING_COMPLETED', bookingId: 'bk-42' });
+  assert.match(m.bodyAr, /\/client\/bookings\?booking=bk-42/);
+});
+
 await check('every dashboard event has built-in Arabic and English text', () => {
   for (const e of TEMPLATE_EVENTS) {
     const d = DEFAULT_TEMPLATES[e.key];

@@ -42,8 +42,15 @@ const fmtAmountEn = (n: number) => `SAR ${Number.isInteger(n) ? n : n.toFixed(2)
 /** Dashboard overrides for one event (null part = built-in text). */
 export type TemplateOverride = Partial<Record<keyof TemplateText, string | null>> | null | undefined;
 
+/** The customer's booking page (rating lives there). Absolute with MAIL_LINK_BASE_URL, site-relative otherwise. */
+export function reviewLink(bookingId: string): string {
+  const base = (process.env.MAIL_LINK_BASE_URL ?? '').trim().replace(/\/+$/, '');
+  return `${base}/client/bookings?booking=${encodeURIComponent(bookingId)}`;
+}
+
 function varsAr(e: CustomerEvent): Record<string, string> {
   return {
+    review_link: reviewLink(e.bookingId),
     service: e.serviceNameAr, date: e.date, time: e.startTime,
     fee_note: e.feePercent ? ` رسوم الإلغاء ${e.feePercent}% حسب السياسة.` : '',
     amount: fmtAmount(e.amount ?? 0),
@@ -62,7 +69,7 @@ export function customerMessage(e: CustomerEvent, o?: TemplateOverride): { title
 export function customerMessageEn(e: CustomerEvent, serviceName: string, o?: TemplateOverride): { title: string; body: string } {
   const d = DEFAULT_TEMPLATES[e.kind];
   const v = {
-    service: serviceName, date: e.date, time: e.startTime,
+    service: serviceName, date: e.date, time: e.startTime, review_link: reviewLink(e.bookingId),
     fee_note: e.feePercent ? ` A ${e.feePercent}% cancellation fee applies under the policy.` : '',
     amount: fmtAmountEn(e.amount ?? 0),
     reason_note: e.reason ? ` Reason: ${e.reason}` : '',

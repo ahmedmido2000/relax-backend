@@ -4,9 +4,8 @@ import type { AuthUser } from '../auth/auth.decorators.js';
 import { AppException } from '../common/app.exception.js';
 import { ErrorCode } from '../common/error-codes.js';
 import { PrismaService } from '../prisma/prisma.service.js';
-import type { CustomerEventKind } from './customer-notifier.service.js';
 import {
-  DEFAULT_REMINDER_MINUTES, DEFAULT_TEMPLATES, TEMPLATE_EVENTS, TEMPLATE_KEYS, type TemplateText,
+  DEFAULT_REMINDER_MINUTES, DEFAULT_TEMPLATES, TEMPLATE_EVENTS, TEMPLATE_KEYS, type TemplateKey, type TemplateText,
 } from './notification-templates.js';
 
 export interface EffectiveTemplate extends Partial<TemplateText> {
@@ -60,7 +59,7 @@ export class NotificationTemplatesService {
   }
 
   /** What the notifier uses: on/off, custom parts (others undefined = built-in), reminder minutes. */
-  async effective(kind: CustomerEventKind): Promise<EffectiveTemplate> {
+  async effective(kind: TemplateKey): Promise<EffectiveTemplate> {
     const r = (await this.rows()).get(kind);
     return {
       enabled: r?.enabled ?? true,
@@ -96,7 +95,7 @@ export class NotificationTemplatesService {
   }
 
   async update(actor: AuthUser, key: string, input: UpdateTemplateInput): Promise<NotificationTemplateDto> {
-    if (!TEMPLATE_KEYS.includes(key as CustomerEventKind)) throw new AppException(ErrorCode.NOT_FOUND, HttpStatus.NOT_FOUND);
+    if (!TEMPLATE_KEYS.includes(key as TemplateKey)) throw new AppException(ErrorCode.NOT_FOUND, HttpStatus.NOT_FOUND);
     const clean = (v: string | null | undefined) => (v === undefined ? undefined : v?.trim() || null);
     const data = {
       ...(input.enabled !== undefined ? { enabled: input.enabled } : {}),

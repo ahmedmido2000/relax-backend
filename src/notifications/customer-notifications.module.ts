@@ -3,6 +3,7 @@ import { MailModule } from '../mail/mail.module.js';
 import { CustomerNotificationsController } from './customer-notifications.controller.js';
 import { AdminNotifier } from './admin-notifier.service.js';
 import { CustomerNotifier } from './customer-notifier.service.js';
+import { GiftNotifier } from './gift-notifier.service.js';
 import { NotificationTemplatesController } from './notification-templates.controller.js';
 import { NotificationTemplatesService } from './notification-templates.service.js';
 
@@ -10,7 +11,7 @@ import { NotificationTemplatesService } from './notification-templates.service.j
 @Module({
   imports: [MailModule],
   controllers: [CustomerNotificationsController, NotificationTemplatesController],
-  providers: [CustomerNotifier, AdminNotifier, NotificationTemplatesService],
-  exports: [CustomerNotifier, AdminNotifier, NotificationTemplatesService],
+  providers: [CustomerNotifier, AdminNotifier, NotificationTemplatesService, GiftNotifier],
+  exports: [CustomerNotifier, AdminNotifier, NotificationTemplatesService, GiftNotifier],
 })
 export class CustomerNotificationsModule {}
