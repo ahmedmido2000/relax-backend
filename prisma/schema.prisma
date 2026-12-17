@@ -1171,6 +1171,8 @@ model CustomerNote {
 model NotificationTemplate {
   key             String   @id @db.VarChar(40)
   enabled         Boolean  @default(true)
+  /// WhatsApp Lite channel for this event (needs `enabled` too).
+  whatsappEnabled Boolean  @default(true) @map("whatsapp_enabled")
   titleAr         String?  @map("title_ar")
   bodyAr          String?  @map("body_ar")
   titleEn         String?  @map("title_en")

@@ -6,6 +6,7 @@ import { PrismaService } from '../prisma/prisma.service.js';
 import { NotificationsService } from './notifications.service.js';
 import { DEFAULT_TEMPLATES, fillTemplate, type TemplateText } from './notification-templates.js';
 import { NotificationTemplatesService } from './notification-templates.service.js';
+import { WhatsAppService } from '../whatsapp/whatsapp.service.js';
 
 /** Customer-facing lifecycle events (P7). Staff notifications (W2) are separate and unchanged. */
 export type CustomerEventKind =
@@ -105,6 +106,8 @@ export class CustomerNotifier {
     @Inject(MAIL_PROVIDER) private readonly mail: MailProvider,
     /** Dashboard on/off and custom text per event; optional for unit tests (built-in text, all on). */
     @Optional() private readonly templates?: NotificationTemplatesService,
+    /** WhatsApp Lite (optional; skipped when not linked). */
+    @Optional() private readonly whatsapp?: WhatsAppService,
   ) {}
 
   async record(tx: Db, event: CustomerEvent): Promise<void> {
@@ -122,14 +125,21 @@ export class CustomerNotifier {
     });
   }
 
+  /** After the commit: email and WhatsApp (each when available). Kept under its old name for the callers. */
   async email(event: CustomerEvent): Promise<void> {
     try {
-      if (!this.mail.sendNotification) return;
       const t = await this.templates?.effective(event.kind);
       if (t && !t.enabled) return;
       const user = await this.prisma.user.findUnique({ where: { id: event.customerId } });
-      if (!user || !user.active || user.role !== 'CLIENT' || !user.email || !user.emailVerifiedAt) return;
+      if (!user || !user.active || user.role !== 'CLIENT') return;
       const locale = asLocale(user.locale);
+      if (this.whatsapp && user.phone && (t?.whatsappEnabled ?? true)) {
+        const msg = locale === 'en'
+          ? customerMessageEn(event, await englishServiceName(this.prisma, event), t)
+          : (({ titleAr, bodyAr }) => ({ title: titleAr, body: bodyAr }))(customerMessage(event, t));
+        this.whatsapp.enqueue(user.phone, `*${msg.title}*\n${msg.body}`);
+      }
+      if (!this.mail.sendNotification || !user.email || !user.emailVerifiedAt) return;
       if (locale === 'en') {
         const { title, body } = customerMessageEn(event, await englishServiceName(this.prisma, event), t);
         await this.mail.sendNotification({ kind: event.kind, to: user.email, recipientName: user.name, subject: `${title} - Let's Relax`, lines: [body], locale });

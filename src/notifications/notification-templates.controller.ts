@@ -9,6 +9,8 @@ import { NotificationTemplatesService, type NotificationTemplateDto } from './no
 
 export class UpdateNotificationTemplateDto {
   @ApiPropertyOptional() @IsOptional() @IsBoolean() enabled?: boolean;
+  /** WhatsApp Lite channel for this event. */
+  @ApiPropertyOptional() @IsOptional() @IsBoolean() whatsappEnabled?: boolean;
   /** null or "" = back to the built-in text. */
   @ApiPropertyOptional({ type: String, nullable: true }) @IsOptional() @ValidateIf((_, v) => v !== null) @IsString() @MaxLength(120) titleAr?: string | null;
   @ApiPropertyOptional({ type: String, nullable: true }) @IsOptional() @ValidateIf((_, v) => v !== null) @IsString() @MaxLength(600) bodyAr?: string | null;

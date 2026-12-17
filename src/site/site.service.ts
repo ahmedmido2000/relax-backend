@@ -165,7 +165,7 @@ export class SiteService {
       actorUserId: actor.id, action: 'GIFT_CARD_ORDER_ISSUED', entityType: 'GIFT_CARD_ORDER', entityId: id, after: { giftCardId: card.id },
     });
     const notices = await this.giftNotifier?.issued({
-      orderId: order.id, customerId: order.customerId, senderName: order.senderName, senderEmail: order.senderEmail,
+      orderId: order.id, customerId: order.customerId, senderName: order.senderName, senderEmail: order.senderEmail, senderPhone: order.senderPhone,
       recipientName: order.recipientName, recipientPhone: order.recipientPhone, message: order.message,
       amount: moneyToApi(order.amount), code: card.code, codeLast4: card.codeLast4, expiresOn: card.expiresOn,
     });

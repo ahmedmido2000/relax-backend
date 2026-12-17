@@ -5,6 +5,7 @@ import { PrismaService } from '../prisma/prisma.service.js';
 import { DEFAULT_TEMPLATES, fillTemplate, type GiftEventKind } from './notification-templates.js';
 import { NotificationTemplatesService } from './notification-templates.service.js';
 import { NotificationsService } from './notifications.service.js';
+import { WhatsAppService } from '../whatsapp/whatsapp.service.js';
 
 export interface IssuedGift {
   orderId: string;
@@ -12,6 +13,7 @@ export interface IssuedGift {
   customerId: string | null;
   senderName: string;
   senderEmail: string | null;
+  senderPhone: string | null;
   recipientName: string;
   recipientPhone: string | null;
   message: string | null;
@@ -45,16 +47,19 @@ export class GiftNotifier {
     private readonly notifications: NotificationsService,
     @Inject(MAIL_PROVIDER) private readonly mail: MailProvider,
     @Optional() private readonly templates?: NotificationTemplatesService,
+    @Optional() private readonly whatsapp?: WhatsAppService,
   ) {}
 
   private async text(kind: GiftEventKind, g: IssuedGift) {
     const t = await this.templates?.effective(kind);
     if (t && !t.enabled) return null;
+    const whatsapp = t?.whatsappEnabled ?? true;
     const d = DEFAULT_TEMPLATES[kind];
     const common = { recipient: g.recipientName, sender: g.senderName, code: g.code, code_last4: g.codeLast4, expires: g.expiresOn };
     const ar = { ...common, amount: amountAr(g.amount), message_note: g.message ? ` رسالتها: "${g.message}"` : '' };
     const en = { ...common, amount: amountEn(g.amount), message_note: g.message ? ` Her message: "${g.message}"` : '' };
     return {
+      whatsapp,
       titleAr: fillTemplate(t?.titleAr || d.titleAr, ar), bodyAr: fillTemplate(t?.bodyAr || d.bodyAr, ar),
       titleEn: fillTemplate(t?.titleEn || d.titleEn, en), bodyEn: fillTemplate(t?.bodyEn || d.bodyEn, en),
     };
@@ -64,18 +69,23 @@ export class GiftNotifier {
     const result: GiftNoticeResult = { buyerNotified: false, recipientNotified: false };
     try {
       const received = await this.text('GIFT_CARD_RECEIVED', g);
+      // WhatsApp reaches the recipient even without an account.
+      if (received?.whatsapp && this.whatsapp?.enqueue(g.recipientPhone, `*${received.titleAr}*\n${received.bodyAr}`)) result.recipientNotified = true;
       if (received && g.recipientPhone) {
         const recipient = await this.prisma.user.findUnique({ where: { phone: g.recipientPhone }, select: { id: true, role: true, active: true } });
         if (recipient && recipient.role === 'CLIENT' && recipient.active) {
-          await this.notifications.notify(this.prisma, recipient.id, { type: 'CUSTOMER_GIFT_CARD_RECEIVED', ...received, data: { giftCardOrderId: g.orderId } });
+          const { whatsapp: _w, ...n } = received;
+          await this.notifications.notify(this.prisma, recipient.id, { type: 'CUSTOMER_GIFT_CARD_RECEIVED', ...n, data: { giftCardOrderId: g.orderId } });
           result.recipientNotified = true;
         }
       }
       const sent = await this.text('GIFT_CARD_SENT', g);
       if (sent) {
+        const { whatsapp: sentByWhatsApp, ...sentText } = sent;
+        if (sentByWhatsApp && this.whatsapp?.enqueue(g.senderPhone, `*${sent.titleAr}*\n${sent.bodyAr}`)) result.buyerNotified = true;
         const buyer = g.customerId ? await this.prisma.user.findUnique({ where: { id: g.customerId } }) : null;
         if (buyer && buyer.active) {
-          await this.notifications.notify(this.prisma, buyer.id, { type: 'CUSTOMER_GIFT_CARD_SENT', ...sent, data: { giftCardOrderId: g.orderId } });
+          await this.notifications.notify(this.prisma, buyer.id, { type: 'CUSTOMER_GIFT_CARD_SENT', ...sentText, data: { giftCardOrderId: g.orderId } });
           result.buyerNotified = true;
         }
         const to = buyer?.email && buyer.emailVerifiedAt ? buyer.email : g.senderEmail;

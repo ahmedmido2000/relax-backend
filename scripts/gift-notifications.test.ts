@@ -15,17 +15,18 @@ const users = [
 ];
 const db = { user: { findUnique: async ({ where }: { where: { id?: string; phone?: string } }) => users.find((u) => (where.id ? u.id === where.id : u.phone === where.phone)) ?? null } };
 const gift: IssuedGift = {
-  orderId: 'o1', customerId: 'buyer', senderName: 'سارة', senderEmail: null, recipientName: 'منى', recipientPhone: '+966500000002',
+  orderId: 'o1', customerId: 'buyer', senderName: 'سارة', senderEmail: null, senderPhone: '+966500000001', recipientName: 'منى', recipientPhone: '+966500000002',
   message: 'كل سنة وانتي طيبة', amount: 300, code: 'RLX-ABCD-EFGH-1234', codeLast4: '1234', expiresOn: '2027-12-17',
 };
-function setup(enabled = true) {
+function setup(enabled = true, whatsapp?: { sent: { to: string | null | undefined; text: string }[] }) {
   const notices: { userId: string; bodyAr: string; type: string }[] = [];
   const mails: { to: string; lines: string[] }[] = [];
   const n = new GiftNotifier(
     db as never,
     { notify: async (_db: unknown, userId: string, m: { bodyAr: string; type: string }) => void notices.push({ userId, ...m }) } as never,
     { configured: true, send: async () => {}, sendNotification: async (m: { to: string; lines: string[] }) => void mails.push(m) } as never,
-    { effective: async () => ({ enabled, reminderMinutes: 60 }) } as never,
+    { effective: async () => ({ enabled, whatsappEnabled: true, reminderMinutes: 60 }) } as never,
+    whatsapp ? ({ enqueue: (to: string | null | undefined, text: string) => (whatsapp.sent.push({ to, text }), true) } as never) : undefined,
   );
   return { n, notices, mails };
 }
@@ -50,6 +51,18 @@ await check('unregistered recipient is reported as not reached', async () => {
   const r = await n.issued({ ...gift, recipientPhone: '+966599999999' });
   assert.equal(r.recipientNotified, false);
   assert.equal(notices.filter((x) => x.userId === 'rcpt').length, 0);
+});
+
+await check('WhatsApp linked: an unregistered recipient still gets the code; the buyer gets the last 4 only', async () => {
+  const wa = { sent: [] as { to: string | null | undefined; text: string }[] };
+  const { n } = setup(true, wa);
+  const r = await n.issued({ ...gift, recipientPhone: '+966599999999' });
+  assert.equal(r.recipientNotified, true);
+  const toRcpt = wa.sent.find((m) => m.to === '+966599999999')!;
+  assert.match(toRcpt.text, /RLX-ABCD-EFGH-1234/);
+  const toBuyer = wa.sent.find((m) => m.to === '+966500000001')!;
+  assert.doesNotMatch(toBuyer.text, /RLX-ABCD/);
+  assert.match(toBuyer.text, /1234/);
 });
 
 await check('events turned off send nothing', async () => {

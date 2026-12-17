@@ -10,6 +10,8 @@ import {
 
 export interface EffectiveTemplate extends Partial<TemplateText> {
   enabled: boolean;
+  /** WhatsApp Lite for this event (only when `enabled`). */
+  whatsappEnabled: boolean;
   reminderMinutes: number;
 }
 
@@ -18,6 +20,7 @@ export interface NotificationTemplateDto {
   labelAr: string;
   labelEn: string;
   enabled: boolean;
+  whatsappEnabled: boolean;
   /** Some text was changed from the dashboard. */
   customized: boolean;
   placeholders: string[];
@@ -34,6 +37,7 @@ export interface NotificationTemplateDto {
 
 export interface UpdateTemplateInput {
   enabled?: boolean;
+  whatsappEnabled?: boolean;
   /** null or empty = back to the built-in text. */
   titleAr?: string | null;
   bodyAr?: string | null;
@@ -63,6 +67,7 @@ export class NotificationTemplatesService {
     const r = (await this.rows()).get(kind);
     return {
       enabled: r?.enabled ?? true,
+      whatsappEnabled: r?.whatsappEnabled ?? true,
       titleAr: r?.titleAr ?? undefined,
       bodyAr: r?.bodyAr ?? undefined,
       titleEn: r?.titleEn ?? undefined,
@@ -81,6 +86,7 @@ export class NotificationTemplatesService {
         labelAr: m.labelAr,
         labelEn: m.labelEn,
         enabled: r?.enabled ?? true,
+        whatsappEnabled: r?.whatsappEnabled ?? true,
         customized: !!(r?.titleAr || r?.bodyAr || r?.titleEn || r?.bodyEn),
         placeholders: m.placeholders,
         titleAr: r?.titleAr || d.titleAr,
@@ -99,6 +105,7 @@ export class NotificationTemplatesService {
     const clean = (v: string | null | undefined) => (v === undefined ? undefined : v?.trim() || null);
     const data = {
       ...(input.enabled !== undefined ? { enabled: input.enabled } : {}),
+      ...(input.whatsappEnabled !== undefined ? { whatsappEnabled: input.whatsappEnabled } : {}),
       ...(input.titleAr !== undefined ? { titleAr: clean(input.titleAr) } : {}),
       ...(input.bodyAr !== undefined ? { bodyAr: clean(input.bodyAr) } : {}),
       ...(input.titleEn !== undefined ? { titleEn: clean(input.titleEn) } : {}),
@@ -115,7 +122,7 @@ export class NotificationTemplatesService {
         entityType: 'NOTIFICATION_TEMPLATE',
         entityId: key,
         before: before ? { enabled: before.enabled, customized: !!(before.titleAr || before.bodyAr || before.titleEn || before.bodyEn), reminderMinutes: before.reminderMinutes } : null,
-        after: { enabled: data.enabled ?? before?.enabled ?? true, changed: Object.keys(data).filter((k) => k !== 'updatedByUserId') },
+        after: { enabled: data.enabled ?? before?.enabled ?? true, whatsappEnabled: data.whatsappEnabled ?? before?.whatsappEnabled ?? true, changed: Object.keys(data).filter((k) => k !== 'updatedByUserId') },
       });
     });
     this.cache = null;
