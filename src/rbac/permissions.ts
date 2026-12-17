@@ -10,7 +10,7 @@ const RESOURCES = {
   bookings: { ar: 'الحجوزات', actions: ['read', 'create', 'update', 'cancel'] },
   payments: { ar: 'المدفوعات', actions: ['read', 'confirm', 'reject'] },
   staff: { ar: 'الأخصائيات', actions: ['read', 'create', 'update', 'deactivate', 'accounts'] },
-  clients: { ar: 'العميلات', actions: ['read'] },
+  clients: { ar: 'العميلات', actions: ['read', 'update'] },
   services: { ar: 'الخدمات', actions: ['read', 'create', 'update', 'delete'] },
   categories: { ar: 'تصنيفات الخدمات', actions: ['read', 'create', 'update', 'delete'] },
   'add-ons': { ar: 'الإضافات', actions: ['read', 'create', 'update', 'delete'] },
@@ -85,12 +85,12 @@ export const ROLES: readonly RoleDef[] = [
     // Read everything except settings; full bookings and staff management. No roles:assign, no settings:*.
     permissions: [
       ...reads.filter((k) => k !== 'settings:read'),
-      'bookings:create', 'bookings:update', 'bookings:cancel',
+      'bookings:create', 'bookings:update', 'bookings:cancel', 'clients:update',
       'staff:create', 'staff:update', 'staff:deactivate', 'staff:accounts',
     ],
     branch: 'optional',
   },
-  { key: 'CUSTOMER_SERVICE', nameAr: 'خدمة العملاء', permissions: ['bookings:read', 'bookings:update', 'clients:read', 'reviews:read', 'reviews:moderate'], branch: 'optional' },
+  { key: 'CUSTOMER_SERVICE', nameAr: 'خدمة العملاء', permissions: ['bookings:read', 'bookings:update', 'clients:read', 'clients:update', 'reviews:read', 'reviews:moderate'], branch: 'optional' },
   {
     key: 'ACCOUNTANT',
     nameAr: 'المحاسب',

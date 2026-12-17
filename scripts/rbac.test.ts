@@ -193,18 +193,18 @@ const routeMethods = (cls: { prototype: object }) =>
 
 // ───────────── Catalog and seed ─────────────
 
-await check('catalog: 6 system roles, 63 permissions, 113 role links; SYSTEM_ADMIN has all; matrix as approved', () => {
+await check('catalog: 6 system roles, 64 permissions (clients:update added 2026-12-17), 116 role links; SYSTEM_ADMIN has all; matrix as approved', () => {
   assert.equal(ROLES.length, 6);
-  assert.equal(PERMISSIONS.length, 63);
-  assert.equal(new Set(ALL_PERMISSION_KEYS).size, 63, 'unique keys');
-  assert.equal(ROLES.reduce((n, r) => n + r.permissions.length, 0), 113);
+  assert.equal(PERMISSIONS.length, 64);
+  assert.equal(new Set(ALL_PERMISSION_KEYS).size, 64, 'unique keys');
+  assert.equal(ROLES.reduce((n, r) => n + r.permissions.length, 0), 116);
   const perms = (k: string) => new Set(ROLES.find((r) => r.key === k)!.permissions);
-  assert.equal(perms('SYSTEM_ADMIN').size, 63);
+  assert.equal(perms('SYSTEM_ADMIN').size, 64);
   const mgmt = perms('MANAGEMENT');
   assert.ok(!mgmt.has('roles:assign') && !mgmt.has('settings:read') && !mgmt.has('settings:update') && mgmt.has('roles:read'));
   assert.ok(['bookings:create', 'bookings:update', 'bookings:cancel', 'staff:create', 'staff:update', 'staff:deactivate', 'staff:accounts', 'clients:read', 'reports:read'].every((k) => mgmt.has(k as never)));
   assert.ok(!mgmt.has('payments:confirm') && !mgmt.has('commissions:pay'));
-  assert.deepEqual([...perms('CUSTOMER_SERVICE')].sort(), ['bookings:read', 'bookings:update', 'clients:read', 'reviews:moderate', 'reviews:read']);
+  assert.deepEqual([...perms('CUSTOMER_SERVICE')].sort(), ['bookings:read', 'bookings:update', 'clients:read', 'clients:update', 'reviews:moderate', 'reviews:read']);
   assert.deepEqual([...perms('ACCOUNTANT')].sort(), ['bookings:read', 'commissions:pay', 'commissions:read', 'payments:confirm', 'payments:read', 'payments:reject', 'reports:read']);
   assert.deepEqual([...perms('SUPERVISOR')].sort(), ['bookings:read', 'bookings:update', 'reports:read', 'staff:read', 'staff:update']);
   assert.deepEqual([...perms('BRANCH_MANAGER')].sort(), [...perms('SUPERVISOR')].sort());
@@ -215,12 +215,14 @@ await check('migration seed matches the catalog exactly (roles, permissions, lin
   const dir = path.join(root, 'prisma/migrations');
   const name = readdirSync(dir).find((d) => d.endsWith('_f4_rbac'))!;
   assert.ok(name > '20261125180000_f3_commissions', 'sorts after f3_commissions');
-  const sql = readFileSync(path.join(dir, name, 'migration.sql'), 'utf8');
+  const base = readFileSync(path.join(dir, name, 'migration.sql'), 'utf8');
+  // Later RBAC migrations (…_rbac_*) add permissions and links to the same seed.
+  const sql = [base, ...readdirSync(dir).filter((d) => /_rbac_/.test(d)).sort().map((d) => readFileSync(path.join(dir, d, 'migration.sql'), 'utf8'))].join('\n');
   for (const r of ROLES) assert.ok(sql.includes(`('${roleSeedId(r.key)}', '${r.key}', '${r.nameAr}', true,`), r.key);
   for (const p of PERMISSIONS) assert.ok(sql.includes(`('${permissionSeedId(p.key)}', '${p.key}', '${p.descriptionAr}',`), p.key);
-  const links = [...sql.matchAll(/^ {2}\('([A-Z_]+)', '([a-z-]+:[a-z]+)'\)/gm)].map((m) => `${m[1]} ${m[2]}`);
+  const links = [...new Set([...sql.matchAll(/^ {2}\('([A-Z_]+)', '([a-z-]+:[a-z]+)'\)/gm)].map((m) => `${m[1]} ${m[2]}`))];
   assert.deepEqual(links.sort(), ROLES.flatMap((r) => r.permissions.map((k) => `${r.key} ${k}`)).sort());
-  assert.equal((sql.match(/ON CONFLICT[^;]*DO NOTHING;/g) ?? []).length, 3, 'idempotent inserts');
+  assert.equal((base.match(/ON CONFLICT[^;]*DO NOTHING;/g) ?? []).length, 3, 'idempotent inserts');
   assert.ok(!/INSERT INTO "users"|UPDATE "users"|INSERT INTO "user_roles"/.test(sql), 'no user rows or assignments seeded');
   assert.ok(sql.includes('WHERE "branch_id" IS NULL'), 'partial unique index for global assignments');
 });
@@ -422,10 +424,10 @@ await check('catalog endpoints: roles with permission keys (seed order), permiss
   const w = world();
   const roles = await w.roles.listRoles();
   assert.deepEqual(roles.map((r) => r.key), ROLES.map((r) => r.key));
-  assert.equal(roles[0]!.permissions.length, 63);
+  assert.equal(roles[0]!.permissions.length, 64);
   assert.ok(roles.every((r) => r.system));
   const groups = await w.roles.listPermissions();
-  assert.equal(groups.reduce((n, g) => n + g.permissions.length, 0), 63);
+  assert.equal(groups.reduce((n, g) => n + g.permissions.length, 0), 64);
   assert.deepEqual(groups.find((g) => g.resource === 'payments')!.permissions.map((p) => p.key), ['payments:read', 'payments:confirm', 'payments:reject']);
   assert.equal(groups.find((g) => g.resource === 'bookings')!.permissions[0]!.descriptionAr, 'عرض الحجوزات');
 });

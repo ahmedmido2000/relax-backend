@@ -63,7 +63,7 @@ export class CustomersController {
     return this.customers.get(id);
   }
 
-  @Permissions('bookings:update')
+  @Permissions('clients:update')
   @Patch(':id')
   @ApiValidationError()
   @ApiNotFoundError('CUSTOMER_NOT_FOUND')
@@ -77,7 +77,7 @@ export class CustomersController {
     return this.customers.listNotes(id);
   }
 
-  @Permissions('bookings:update')
+  @Permissions('clients:update')
   @Post(':id/notes')
   @ApiValidationError()
   @ApiNotFoundError('CUSTOMER_NOT_FOUND')
@@ -85,7 +85,7 @@ export class CustomersController {
     return this.customers.addNote(user, id, dto.body);
   }
 
-  @Permissions('bookings:update')
+  @Permissions('clients:update')
   @Delete(':id/notes/:noteId')
   @HttpCode(204)
   @ApiNoContentResponse()
