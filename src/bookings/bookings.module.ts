@@ -1,3 +1,5 @@
+import { BookingSettingsController } from './booking-settings.controller.js';
+import { BookingSettingsService } from './booking-settings.service.js';
 import { Module } from '@nestjs/common';
 import { AccountModule } from '../account/account.module.js';
 import { AvailabilityModule } from '../availability/availability.module.js';
@@ -9,8 +11,8 @@ import { BookingsService } from './bookings.service.js';
 /** P4: bookings (payments are P5). */
 @Module({
   imports: [AvailabilityModule, CustomerNotificationsModule, NotificationsModule, AccountModule],
-  controllers: [BookingsController, MyBookingsController, StaffBookingsController],
-  providers: [BookingsService],
-  exports: [BookingsService],
+  controllers: [BookingsController, MyBookingsController, StaffBookingsController, BookingSettingsController],
+  providers: [BookingsService, BookingSettingsService],
+  exports: [BookingsService, BookingSettingsService],
 })
 export class BookingsModule {}

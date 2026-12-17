@@ -1197,3 +1197,14 @@ model ServiceBranchPrice {
   @@index([branchId])
   @@map("service_branch_prices")
 }
+
+/// Booking options set from the dashboard (one row, id 'default').
+model BookingSettings {
+  id               String   @id
+  /// Customers may pick their specialist (name and rating shown, no photo, no extra fee).
+  allowStaffChoice Boolean  @default(false) @map("allow_staff_choice")
+  updatedByUserId  String?  @map("updated_by_user_id")
+  updatedAt        DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@map("booking_settings")
+}

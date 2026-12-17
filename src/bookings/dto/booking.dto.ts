@@ -31,6 +31,11 @@ export class CreateBookingDto {
   @IsOptional() @IsArray() @ArrayMaxSize(10) @ArrayUnique() @IsString({ each: true }) @MaxLength(100, { each: true })
   addonIds?: string[];
   @ApiPropertyOptional({ maxLength: 500 }) @IsOptional() @Trim() @IsString() @MaxLength(500) notes?: string;
+  /**
+   * A specific specialist; she must be free at that time. Omitted = the first free one. Customers may send it only
+   * when the dashboard allows choosing (else STAFF_CHOICE_DISABLED, 403); no extra fee.
+   */
+  @ApiPropertyOptional() @IsOptional() @IsString() @MinLength(1) @MaxLength(100) staffId?: string;
   /** Site: one of the customer's saved addresses (GET /me/addresses); its city must be the branch's city. A copy is kept on the booking. */
   @ApiPropertyOptional() @IsOptional() @IsString() @MinLength(1) @MaxLength(100) addressId?: string;
   /** F2: optional coupon. Trimmed and uppercased; empty = none. The server validates and prices it (never the client). */
@@ -104,8 +109,6 @@ export class AdminCreateBookingDto extends CreateBookingDto {
   @ApiPropertyOptional() @IsOptional() @IsString() @MinLength(1) @MaxLength(100) customerId?: string;
   @ApiPropertyOptional({ type: () => NewBookingCustomerDto })
   @IsOptional() @ValidateNested() @Type(() => NewBookingCustomerDto) newCustomer?: NewBookingCustomerDto;
-  /** A specific specialist; she must be free at that time. Omitted = the first free one. */
-  @ApiPropertyOptional() @IsOptional() @IsString() @MinLength(1) @MaxLength(100) staffId?: string;
   @ApiProperty({ enum: BookingSource, example: 'PHONE' }) @IsEnum(BookingSource) source!: BookingSource;
   /** true = created CONFIRMED (e.g. paid on the phone); default PENDING. */
   @ApiPropertyOptional() @IsOptional() @IsBoolean() confirm?: boolean;

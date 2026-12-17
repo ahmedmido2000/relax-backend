@@ -15,6 +15,7 @@ import { moneyFromApi, moneyToApi } from '../common/money.js';
 import { Prisma, type Booking, type BookingAddon } from '../generated/prisma/client.js';
 import type { BookingSource, BookingStatus } from '../generated/prisma/enums.js';
 import { normalizeSaudiMobile } from '../account/dto/account.dto.js';
+import { BookingSettingsService } from './booking-settings.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { calculateOrderPricing, type AutomaticDiscountDefinition, type PricingBreakdown } from '../pricing/pricing-engine.js';
 import { creditLoyaltyIfEarned } from '../loyalty/loyalty-earning.js';
@@ -93,6 +94,8 @@ export class BookingsService {
     @Optional() private readonly adminNotifier?: AdminNotifier,
     /** In-app notices to the assigned specialist (her portal). Optional for unit tests. */
     @Optional() private readonly staffNotifications?: NotificationsService,
+    /** Dashboard booking options (customer choice of specialist). Optional for unit tests (choice off). */
+    @Optional() private readonly bookingSettings?: BookingSettingsService,
   ) {}
 
   /** Tells the specialist (if she has a portal account) about a change to one of her bookings, in the same transaction. */
@@ -229,6 +232,12 @@ export class BookingsService {
       if (branch && branch.cityId !== address.snapshot.cityId) throw new AppException(ErrorCode.ADDRESS_CITY_MISMATCH, HttpStatus.BAD_REQUEST);
     }
     this.assertDiscountsAllowed(dto);
+    // Management (2026-12-17): a customer may pick the specialist only when the dashboard allows it.
+    if (dto.staffId && !opts.createdByUserId) {
+      if (!this.bookingSettings) throw new AppException(ErrorCode.STAFF_CHOICE_DISABLED, HttpStatus.FORBIDDEN);
+      await this.bookingSettings.assertStaffChoiceAllowed();
+    }
+    opts = { ...opts, staffId: opts.staffId ?? dto.staffId };
     const query = { serviceId: dto.serviceId, packageId: dto.packageId, branchId: dto.branchId, date: dto.date, addonIds: dto.addonIds ?? [], startTime: dto.startTime };
     // Validates service + category, add-ons, branch + city, date window, schedules, holidays and existing bookings.
     const candidates = [...(await this.availability.staffAvailableAt(query, now))].sort().filter((id) => !opts.staffId || id === opts.staffId);

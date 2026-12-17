@@ -24,6 +24,8 @@ import { StaffScheduleService } from '../src/staff/staff-schedule.service.js';
 import { weekdayOf } from '../src/staff/staff-rules.js';
 import { StaffService } from '../src/staff/staff.service.js';
 import { FakePrisma } from './support/fake-prisma.js';
+import { AppException } from '../src/common/app.exception.js';
+import { ErrorCode } from '../src/common/error-codes.js';
 
 let passed = 0;
 async function check(name: string, fn: () => Promise<void> | void): Promise<void> {
@@ -133,6 +135,21 @@ await check('successful booking: PENDING, staff assigned, times with explicit +0
   assert.equal(row.customerId, 'cust-alice');
   assert.equal(row.staffId, 'st-a');
   assert.ok(db.tables.auditLog!.some((a) => a.action === 'BOOKING_CREATED' && a.entityType === 'BOOKING'));
+});
+
+await check('customer choice of specialist: refused while the dashboard setting is off, honoured when on', async () => {
+  const { db, availability } = world();
+  const audit = new AuditService(db as never);
+  let allowed = false;
+  const settings = { assertStaffChoiceAllowed: async () => { if (!allowed) throw new AppException(ErrorCode.STAFF_CHOICE_DISABLED, 403); } };
+  const service = new BookingsService(db as never, availability, audit, undefined, undefined, undefined, undefined, settings as never);
+  await assert.rejects(service.create(alice, req({ staffId: 'st-b' }), NOW), (e: unknown) => e instanceof AppException && e.code === ErrorCode.STAFF_CHOICE_DISABLED);
+  assert.equal(db.tables.booking!.length, 0);
+  allowed = true;
+  await service.create(alice, req({ staffId: 'st-b' }), NOW);
+  assert.equal(db.tables.booking![0]!.staffId, 'st-b', 'the chosen specialist, not the first free one');
+  const plain = await service.create(bob, req({ startTime: '12:00' }), NOW);
+  assert.ok(plain, 'no choice still books the first free one');
 });
 
 await check('per-branch price: the branch price replaces the service price; other branches keep the service price', async () => {
