@@ -1,8 +1,8 @@
-import { Body, Controller, Get, Param, Patch, Post } from '@nestjs/common';
+import { Body, Controller, Get, Param, Patch, Post, Put } from '@nestjs/common';
 import { ApiConflictResponse, ApiCreatedResponse, ApiOkResponse, ApiTags } from '@nestjs/swagger';
 import { CurrentUser, Public, Roles, type AuthUser } from '../auth/auth.decorators.js';
 import { ApiAuthErrors, ApiNotFoundError, ApiValidationError, ErrorResponseDto } from '../common/swagger.js';
-import { CreateServiceDto, ServiceDto, UpdateServiceDto } from './dto/service.dto.js';
+import { CreateServiceDto, ServiceDto, SetServiceBranchPricesDto, UpdateServiceDto } from './dto/service.dto.js';
 import { ServicesService } from './services.service.js';
 import { Permissions } from '../rbac/permissions.decorator.js';
 
@@ -53,5 +53,17 @@ export class ServicesController {
   @ApiAuthErrors()
   update(@Param('id') id: string, @Body() dto: UpdateServiceDto): Promise<ServiceDto> {
     return this.services.update(id, dto);
+  }
+
+  /** Per-branch prices (replaces the list). BRANCH_NOT_FOUND (400) for an unknown branch. */
+  @Permissions('services:update')
+  @Roles('ADMIN')
+  @Put(':id/branch-prices')
+  @ApiOkResponse({ type: ServiceDto })
+  @ApiValidationError()
+  @ApiNotFoundError('SERVICE_NOT_FOUND')
+  @ApiAuthErrors()
+  setBranchPrices(@Param('id') id: string, @Body() dto: SetServiceBranchPricesDto): Promise<ServiceDto> {
+    return this.services.setBranchPrices(id, dto.prices);
   }
 }

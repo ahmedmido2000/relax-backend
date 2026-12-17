@@ -19,6 +19,7 @@ const serviceInclude = {
   addons: { where: { active: true }, orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }] },
   // All highlights are loaded; toServiceDto filters inactive ones for non-admin callers.
   highlights: { orderBy: [{ kind: 'asc' }, { sortOrder: 'asc' }, { id: 'asc' }] },
+  branchPrices: { orderBy: { branchId: 'asc' } },
 } satisfies Prisma.ServiceInclude;
 
 type ServiceWithRelations = Prisma.ServiceGetPayload<{ include: typeof serviceInclude }>;
@@ -91,6 +92,26 @@ export class ServicesService {
       include: serviceInclude,
     });
     return toServiceDto(service, true);
+  }
+
+  /**
+   * Management (2026-12-17): replaces the per-branch prices of a service. A branch not listed uses the service price.
+   * BRANCH_NOT_FOUND (400) for an unknown branch.
+   */
+  async setBranchPrices(id: string, prices: { branchId: string; price: number }[]): Promise<ServiceDto> {
+    const service = await this.prisma.service.findUnique({ where: { id }, select: { id: true } });
+    if (!service) throw new AppException(ErrorCode.SERVICE_NOT_FOUND, HttpStatus.NOT_FOUND);
+    const ids = [...new Set(prices.map((p) => p.branchId))];
+    if (ids.length !== prices.length) throw new AppException(ErrorCode.VALIDATION_FAILED, HttpStatus.BAD_REQUEST, { fields: [{ field: 'prices', errors: ['duplicateBranch'] }] });
+    if (ids.length && (await this.prisma.branch.count({ where: { id: { in: ids } } })) !== ids.length) {
+      throw new AppException(ErrorCode.BRANCH_NOT_FOUND, HttpStatus.BAD_REQUEST);
+    }
+    await this.prisma.$transaction([
+      this.prisma.serviceBranchPrice.deleteMany({ where: { serviceId: id } }),
+      this.prisma.serviceBranchPrice.createMany({ data: prices.map((p) => ({ serviceId: id, branchId: p.branchId, price: moneyFromApi(p.price) })) }),
+    ]);
+    const updated = await this.prisma.service.findUniqueOrThrow({ where: { id }, include: serviceInclude });
+    return toServiceDto(updated, true);
   }
 
   async update(id: string, dto: UpdateServiceDto): Promise<ServiceDto> {
@@ -188,6 +209,7 @@ export function toServiceDto(s: ServiceWithRelations, includeInactive: boolean, 
     categoryId: s.categoryId,
     categoryEn: s.category.nameEn,
     price: moneyToApi(s.price),
+    branchPrices: (s.branchPrices ?? []).map((b) => ({ branchId: b.branchId, price: moneyToApi(b.price) })),
     durationMinutes: s.durationMinutes,
     shortDescription: s.shortDescriptionAr,
     description: s.descriptionAr,

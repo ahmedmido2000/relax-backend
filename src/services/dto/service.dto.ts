@@ -1,5 +1,6 @@
 import { ApiProperty, ApiPropertyOptional, PartialType } from '@nestjs/swagger';
-import { IsBoolean, IsInt, IsNumber, IsOptional, IsString, Matches, Max, MaxLength, Min, MinLength } from 'class-validator';
+import { ArrayMaxSize, IsArray, ValidateNested, IsBoolean, IsInt, IsNumber, IsOptional, IsString, Matches, Max, MaxLength, Min, MinLength } from 'class-validator';
+import { Type } from 'class-transformer';
 import { Trim } from '../../common/validation.js';
 import { ImageUrlField, OfferDateField } from '../../common/catalog-media.js';
 import { ServiceHighlightDto } from './service-highlight.dto.js';
@@ -122,6 +123,17 @@ export class ServiceAddonDto {
 }
 
 /** Response: the frontend `SpaService` shape exactly, plus additive `categoryId` / `categoryEn`. */
+export class ServiceBranchPriceDto {
+  @ApiProperty() @IsString() @MinLength(1) @MaxLength(100) branchId!: string;
+  @ApiProperty({ description: 'SAR, VAT-inclusive' }) @IsNumber({ maxDecimalPlaces: 2 }) @Min(0) @Max(100000) price!: number;
+}
+
+/** PUT /services/:id/branch-prices: the full list (replaces the previous one; [] = same price in every branch). */
+export class SetServiceBranchPricesDto {
+  @ApiProperty({ type: () => [ServiceBranchPriceDto] })
+  @IsArray() @ArrayMaxSize(200) @ValidateNested({ each: true }) @Type(() => ServiceBranchPriceDto) prices!: ServiceBranchPriceDto[];
+}
+
 export class ServiceDto {
   @ApiProperty() id!: string;
   @ApiProperty() slug!: string;
@@ -131,6 +143,7 @@ export class ServiceDto {
   @ApiProperty() categoryId!: string;
   @ApiProperty({ type: String, nullable: true }) categoryEn!: string | null;
   @ApiProperty({ description: 'SAR, VAT-inclusive' }) price!: number;
+  @ApiProperty({ type: () => [ServiceBranchPriceDto], description: 'Branches with their own price; others use `price`' }) branchPrices!: ServiceBranchPriceDto[];
   @ApiPropertyOptional({ description: 'Omitted when there is no strike-through price' }) originalPrice?: number;
   @ApiProperty() durationMinutes!: number;
   @ApiProperty({ description: 'Arabic' }) shortDescription!: string;

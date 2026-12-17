@@ -24,7 +24,7 @@ function cmp(a: any, b: any): number {
 export class FakePrisma {
   tables: Tables = {
     user: [], staff: [], staffService: [], staffWeeklyShift: [], staffScheduleException: [], staffTimeOff: [],
-    holiday: [], notification: [], auditLog: [], branch: [], service: [], booking: [], coupon: [], couponRedemption: [], automaticDiscount: [], loyaltyTransaction: [], loyaltySettings: [], walletTransaction: [], commission: [], blockedPeriod: [],
+    holiday: [], notification: [], auditLog: [], branch: [], service: [], booking: [], coupon: [], couponRedemption: [], automaticDiscount: [], loyaltyTransaction: [], loyaltySettings: [], walletTransaction: [], commission: [], blockedPeriod: [], serviceBranchPrice: [],
   };
 
   /** Relation resolvers used by where-filters and includes. */
@@ -224,6 +224,7 @@ export class FakePrisma {
   commission = this.model('commission', 'com');
   /** Blocked periods (read by availability). */
   blockedPeriod = this.model('blockedPeriod', 'blk');
+  serviceBranchPrice = this.model('serviceBranchPrice', 'sbp');
 
   /** Row lock used by the services: returns the row if it exists. */
   async $queryRaw(strings: TemplateStringsArray, ...values: unknown[]) {

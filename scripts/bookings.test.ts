@@ -135,6 +135,17 @@ await check('successful booking: PENDING, staff assigned, times with explicit +0
   assert.ok(db.tables.auditLog!.some((a) => a.action === 'BOOKING_CREATED' && a.entityType === 'BOOKING'));
 });
 
+await check('per-branch price: the branch price replaces the service price; other branches keep the service price', async () => {
+  const { db, service } = world();
+  db.tables.serviceBranchPrice!.push({ serviceId: 'srv', branchId: 'br-other', price: D(999) });
+  const plain = await service.create(alice, req(), NOW);
+  assert.equal(plain.pricing.discountableAmount, 300, 'no price for this branch -> service price');
+  db.tables.serviceBranchPrice!.push({ serviceId: 'srv', branchId: 'br', price: D(260) });
+  const priced = await service.create(bob, req({ startTime: '12:00', addonIds: ['add-1'] }), NOW);
+  assert.equal(priced.pricing.discountableAmount, 335.5, '260 branch price + 75.50 add-on');
+  assert.ok(db.tables.booking!.at(-1)!.servicePrice.equals(D(260)), 'snapshot keeps the branch price');
+});
+
 await check('pricing integrity: server-side P1 totals from catalog prices (VAT-inclusive, delivery fee, no client amounts)', async () => {
   const { db, service } = world();
   const b = await service.create(alice, req({ addonIds: ['add-1'] }), NOW);

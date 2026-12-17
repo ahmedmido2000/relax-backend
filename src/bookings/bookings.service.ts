@@ -152,7 +152,10 @@ export class BookingsService {
         discountable: new Prisma.Decimal(pkg.price),
       };
     }
-    const service = await this.prisma.service.findUniqueOrThrow({ where: { id: dto.serviceId }, include: { addons: true } });
+    const found = await this.prisma.service.findUniqueOrThrow({ where: { id: dto.serviceId }, include: { addons: true } });
+    // Management (2026-12-17): the branch's own price, when set, replaces the service price.
+    const branchPrice = await this.prisma.serviceBranchPrice.findUnique({ where: { serviceId_branchId: { serviceId: found.id, branchId: branch.id } }, select: { price: true } });
+    const service = branchPrice ? { ...found, price: branchPrice.price } : found;
     const addons = (dto.addonIds ?? []).map((id) => service.addons.find((a) => a.id === id)!);
     const durationMinutes = service.durationMinutes + addons.reduce((sum, a) => sum + a.durationMinutes, 0);
     const discountable = addons.reduce((sum, a) => sum.add(a.price), new Prisma.Decimal(service.price));
