@@ -64,6 +64,8 @@ export interface CreateOptions {
   /** Only this specialist (must be free). */
   staffId?: string;
   confirm?: boolean;
+  /** Dashboard only: service / package price (SAR, VAT-inclusive) set by the admin instead of the catalog price. */
+  servicePrice?: number;
 }
 
 /** Internal: the request key was already used; the caller returns the existing booking. */
@@ -229,7 +231,15 @@ export class BookingsService {
     const candidates = [...(await this.availability.staffAvailableAt(query, now))].sort().filter((id) => !opts.staffId || id === opts.staffId);
     if (candidates.length === 0) throw slotUnavailable();
 
-    const cat = await this.catalog(dto);
+    const listed = await this.catalog(dto);
+    const priceOverride = opts.servicePrice !== undefined && !new Prisma.Decimal(opts.servicePrice).equals(listed.service.price) ? new Prisma.Decimal(opts.servicePrice) : null;
+    const cat = priceOverride
+      ? {
+          ...listed,
+          service: { ...listed.service, price: priceOverride },
+          discountable: listed.addons.reduce((sum, a) => sum.add(a.price), priceOverride),
+        }
+      : listed;
     const { service, branch, addons, durationMinutes, start, end, endTime } = cat;
     const startsAt = new Date(toInstant(dto.date, start));
     const endsAt = new Date(toInstant(dto.date, end));
@@ -328,6 +338,7 @@ export class BookingsService {
             source: created.source,
             ...(opts.createdByUserId ? { customerId: customer.id } : {}),
             totalPayable: p.totalPayable,
+            ...(priceOverride ? { servicePrice: moneyToApi(priceOverride), listPrice: moneyToApi(listed.service.price) } : {}),
             ...(coupon ? { couponCode: coupon.row.code, discountAmount: p.discountAmount } : {}),
             ...(p.discount?.source === 'AUTOMATIC' ? { automaticDiscountId: p.discount.reference, discountAmount: p.discountAmount } : {}),
           },
@@ -513,9 +524,9 @@ export class BookingsService {
         return u;
       })).id;
     }
-    const { customerId: _c, newCustomer: _n, staffId, source, confirm, ...booking } = dto;
+    const { customerId: _c, newCustomer: _n, staffId, source, confirm, servicePrice, ...booking } = dto;
     if (dto.addressId && !this.account) throw new AppException(ErrorCode.ADDRESS_NOT_FOUND, HttpStatus.NOT_FOUND);
-    const created = await this.create({ id: customerId }, booking, now, { source, createdByUserId: actor.id, staffId, confirm });
+    const created = await this.create({ id: customerId }, booking, now, { source, createdByUserId: actor.id, staffId, confirm, servicePrice });
     return this.get(created.id);
   }
 

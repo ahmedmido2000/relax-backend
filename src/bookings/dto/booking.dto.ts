@@ -2,7 +2,7 @@ import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { PageQueryDto } from '../../common/paging.js';
 import { Transform } from 'class-transformer';
 import { Type } from 'class-transformer';
-import { ArrayMaxSize, ArrayUnique, IsArray, IsBoolean, IsEnum, IsIn, IsOptional, IsString, Matches, MaxLength, MinLength, ValidateNested } from 'class-validator';
+import { ArrayMaxSize, ArrayUnique, IsArray, IsBoolean, IsEnum, IsIn, IsNumber, IsOptional, Max, Min, IsString, Matches, MaxLength, MinLength, ValidateNested } from 'class-validator';
 import { SAUDI_MOBILE } from '../../account/dto/account.dto.js';
 import { Trim } from '../../common/validation.js';
 import { COUPON_CODE } from '../../coupons/dto/coupon.dto.js';
@@ -109,6 +109,12 @@ export class AdminCreateBookingDto extends CreateBookingDto {
   @ApiProperty({ enum: BookingSource, example: 'PHONE' }) @IsEnum(BookingSource) source!: BookingSource;
   /** true = created CONFIRMED (e.g. paid on the phone); default PENDING. */
   @ApiPropertyOptional() @IsOptional() @IsBoolean() confirm?: boolean;
+  /**
+   * Management (2026-12-17): the admin may set the service / package price for this booking (SAR, VAT-inclusive)
+   * instead of the catalog price. Omitted = catalog price. Discounts, delivery and VAT are still computed by the server.
+   */
+  @ApiPropertyOptional({ example: 250, description: 'SAR, VAT-inclusive; overrides the catalog price for this booking' })
+  @IsOptional() @IsNumber({ maxDecimalPlaces: 2 }) @Min(0) @Max(100000) servicePrice?: number;
 }
 
 /** Dashboard: PATCH /bookings/:id/assignment. Move the booking and/or give it to another specialist. */
