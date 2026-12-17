@@ -441,7 +441,7 @@ await check('F2 booking: discount snapshot + redemption in the booking transacti
   assert.equal(red.length, 1);
   assert.deepEqual([red[0]!.couponId, red[0]!.bookingId, red[0]!.customerId, red[0]!.releasedAt ?? null], [c.id, row.id, 'cust-alice', null]);
   assert.ok(red[0]!.discountAmount.equals(D(30)));
-  assert.deepEqual(db.locks, ['cust-alice', 'WELCOME10', 'st-a'], 'customer, then coupon, then staff');
+  assert.deepEqual(db.locks, ['cust-alice', 'WELCOME10', 'br', 'st-a'], 'customer, then coupon, then branch (daily limit), then staff');
   const audit = db.tables.auditLog!.find((a) => a.action === 'BOOKING_CREATED')!;
   assert.deepEqual(audit.after, { status: 'PENDING', source: 'WEBSITE', totalPayable: 295, couponCode: 'WELCOME10', discountAmount: 30 });
 });

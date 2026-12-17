@@ -230,6 +230,7 @@ export class FakePrisma {
     const sql = strings.join('?');
     if (/FROM staff WHERE id = \?/.test(sql)) return this.tables.staff!.some((s) => s.id === values[0]) ? [{ id: values[0] }] : [];
     if (/FROM users WHERE id = \?/.test(sql)) return this.tables.user!.some((u) => u.id === values[0]) ? [{ id: values[0] }] : [];
+    if (/FROM branches WHERE id = \?/.test(sql)) return (this.tables.branch ?? []).filter((b) => b.id === values[0]).map((b) => ({ max_daily_bookings: (b.maxDailyBookings as number | null | undefined) ?? null }));
     if (/FROM coupons WHERE code = \?/.test(sql)) return this.tables.coupon!.filter((c) => c.code === values[0]).map((c) => ({ id: c.id }));
     throw new Error(`unexpected $queryRaw: ${sql}`);
   }

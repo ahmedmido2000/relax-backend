@@ -101,6 +101,21 @@ export class BookingsService {
     await this.staffNotifications.notify(tx, staff.userId, staffNotice(kind, b.id, b.serviceNameAr, fromDbDate(b.date), b.startTime));
   }
 
+  /**
+   * Strict branch daily limit (management decision 2026-12-17): the branch row is locked (after the customer and coupon
+   * rows, before any staff row) and its active bookings that day are counted in this transaction, so two simultaneous
+   * bookings at different specialists can never go past the limit. `excludeId` = the booking being moved.
+   */
+  private async assertBranchRoom(tx: Prisma.TransactionClient, branchId: string, date: string, excludeId?: string): Promise<void> {
+    const rows = await tx.$queryRaw<{ max_daily_bookings: number | null }[]>`SELECT max_daily_bookings FROM branches WHERE id = ${branchId} FOR UPDATE`;
+    const max = rows[0]?.max_daily_bookings;
+    if (max == null) return;
+    const taken = await tx.booking.count({
+      where: { branchId, date: toDbDate(date), status: { in: [...ACTIVE_BOOKING_STATUSES] }, ...(excludeId ? { id: { not: excludeId } } : {}) },
+    });
+    if (taken >= max) throw slotUnavailable();
+  }
+
   /** Moved booking: same specialist → "time changed"; another one → the old one loses it, the new one gets it. */
   private async staffMoveNotices(tx: Prisma.TransactionClient, before: Booking, newStaffId: string, after: Booking): Promise<void> {
     const timeChanged = before.startTime !== after.startTime || before.date.getTime() !== after.date.getTime();
@@ -246,6 +261,7 @@ export class BookingsService {
       if (dto.couponCode && !coupon) throw couponNotApplicable('NOT_FOUND');
       // F4: active automatic discounts are read in the same transaction (no usage limits, so no lock is needed).
       const p = this.price(cat, coupon, cat.packageId ? [] : await loadAutomaticDiscounts(tx), now);
+      await this.assertBranchRoom(tx, branch.id, dto.date, undefined);
       for (const staffId of candidates) {
         await tx.$queryRaw`SELECT id FROM staff WHERE id = ${staffId} FOR UPDATE`;
         // Batch 3c: re-check the staff member's availability under the lock. Time-off, exceptions, weekly shifts and
@@ -401,6 +417,7 @@ export class BookingsService {
       if (own.some((b) => b.startsAt.getTime() < endsAt.getTime() && startsAt.getTime() < b.endsAt.getTime())) {
         throw new AppException(ErrorCode.BOOKING_CUSTOMER_OVERLAP, HttpStatus.CONFLICT);
       }
+      await this.assertBranchRoom(tx, booking.branchId, dto.date, id);
       for (const staffId of candidates) {
         await tx.$queryRaw`SELECT id FROM staff WHERE id = ${staffId} FOR UPDATE`;
         if (!(await this.availability.staffAvailableAt(query, now)).includes(staffId)) continue;
@@ -542,6 +559,7 @@ export class BookingsService {
       if (own.some((b) => b.startsAt.getTime() < endsAt.getTime() && startsAt.getTime() < b.endsAt.getTime())) {
         throw new AppException(ErrorCode.BOOKING_CUSTOMER_OVERLAP, HttpStatus.CONFLICT);
       }
+      await this.assertBranchRoom(tx, booking.branchId, date, id);
       for (const staffId of candidates) {
         await tx.$queryRaw`SELECT id FROM staff WHERE id = ${staffId} FOR UPDATE`;
         if (!(await this.availability.staffAvailableAt(query, now)).includes(staffId)) continue;
