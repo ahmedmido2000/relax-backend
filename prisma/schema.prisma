@@ -1164,3 +1164,19 @@ model CustomerNote {
   @@index([customerId, createdAt])
   @@map("customer_notes")
 }
+
+/// Customer notification settings (dashboard): on/off and custom text per event. No row = built-in text, enabled.
+model NotificationTemplate {
+  key             String   @id @db.VarChar(40)
+  enabled         Boolean  @default(true)
+  titleAr         String?  @map("title_ar")
+  bodyAr          String?  @map("body_ar")
+  titleEn         String?  @map("title_en")
+  bodyEn          String?  @map("body_en")
+  /// BOOKING_REMINDER only: minutes before the session.
+  reminderMinutes Int?     @map("reminder_minutes")
+  updatedByUserId String?  @map("updated_by_user_id")
+  updatedAt       DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@map("notification_templates")
+}

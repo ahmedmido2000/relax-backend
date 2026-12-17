@@ -1,12 +1,13 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { BookingsService } from '../bookings/bookings.service.js';
 import { CustomerNotifier } from '../notifications/customer-notifier.service.js';
 import { NotificationsService } from '../notifications/notifications.service.js';
+import { NotificationTemplatesService } from '../notifications/notification-templates.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { fromDbDate } from '../staff/staff-rules.js';
 
-/** How far ahead an appointment reminder is sent (one reminder per booking). */
+/** Fallback reminder lead time when the dashboard setting is unavailable (unit tests). Live: BOOKING_REMINDER, default 60 min. */
 export const REMINDER_WINDOW_HOURS = 24;
 /** A booking made this recently gets no reminder yet (the confirmation was just sent). */
 export const REMINDER_MIN_AGE_MINUTES = 30;
@@ -43,6 +44,7 @@ export class JobsService {
     private readonly notifier: CustomerNotifier,
     private readonly notifications: NotificationsService,
     private readonly config: ConfigService,
+    @Optional() private readonly templates?: NotificationTemplatesService,
   ) {}
 
   /** PENDING_TTL_HOURS: positive integer, or undefined (feature off). */
@@ -91,11 +93,13 @@ export class JobsService {
   }
 
   async sendReminders(now: Date = new Date()): Promise<JobsResult['reminders']> {
+    // Lead time from the dashboard (BOOKING_REMINDER, default 60 minutes); the customer part is skipped when it is off.
+    const reminderMinutes = (await this.templates?.effective('BOOKING_REMINDER'))?.reminderMinutes ?? REMINDER_WINDOW_HOURS * 60;
     const rows = await this.prisma.booking.findMany({
       where: {
         status: 'CONFIRMED',
         reminderSentAt: null,
-        startsAt: { gt: now, lte: new Date(now.getTime() + REMINDER_WINDOW_HOURS * 3_600_000) },
+        startsAt: { gt: now, lte: new Date(now.getTime() + reminderMinutes * 60_000) },
         createdAt: { lte: new Date(now.getTime() - REMINDER_MIN_AGE_MINUTES * 60_000) },
       },
       include: { staff: { select: { userId: true } } },
