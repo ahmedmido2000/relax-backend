@@ -97,3 +97,18 @@ export class PublicReviewsController {
     return this.reviews.listPublic(query);
   }
 }
+
+/** Staff portal: the specialist's own published reviews (read-only). */
+@ApiTags('me')
+@Roles('STAFF')
+@ApiAuthErrors()
+@Controller('me/staff')
+export class StaffReviewsController {
+  constructor(private readonly reviews: ReviewsService) {}
+
+  @Get('reviews')
+  @ApiOkResponse({ description: 'average, count and the published reviews of the caller' })
+  listOwn(@CurrentUser() user: AuthUser) {
+    return this.reviews.listOwnAsStaff(user.id);
+  }
+}

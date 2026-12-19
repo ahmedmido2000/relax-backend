@@ -164,6 +164,34 @@ export class ReviewsService {
     }));
   }
 
+  /**
+   * Staff portal: the caller's own PUBLISHED reviews (approved by the admin) and their average. Customer first name
+   * only, as on the public site. Errors: STAFF_PROFILE_NOT_FOUND (403).
+   */
+  async listOwnAsStaff(userId: string): Promise<{ average: number | null; count: number; items: { id: string; rating: number; comment: string | null; serviceNameAr: string | null; customerFirstName: string; sessionDate: string | null; createdAt: string }[] }> {
+    const staff = await this.prisma.staff.findUnique({ where: { userId }, select: { id: true, active: true } });
+    if (!staff || !staff.active) throw new AppException(ErrorCode.STAFF_PROFILE_NOT_FOUND, HttpStatus.FORBIDDEN);
+    const where = { staffId: staff.id, status: 'PUBLISHED' as const };
+    const [rows, agg] = await Promise.all([
+      this.prisma.review.findMany({ where, orderBy: { createdAt: 'desc' }, take: 100, include: { booking: { select: { date: true } } } }),
+      this.prisma.review.aggregate({ where, _avg: { rating: true }, _count: { _all: true } }),
+    ]);
+    const [names, services] = await Promise.all([this.userNames(rows), this.serviceNames(rows)]);
+    return {
+      average: agg._avg.rating === null ? null : Math.round(agg._avg.rating * 10) / 10,
+      count: agg._count._all,
+      items: rows.map((r) => ({
+        id: r.id,
+        rating: r.rating,
+        comment: r.comment,
+        serviceNameAr: services.get(r.serviceId) ?? null,
+        customerFirstName: publicFirstName(names.get(r.customerId)),
+        sessionDate: r.booking?.date ? r.booking.date.toISOString().slice(0, 10) : null,
+        createdAt: r.createdAt.toISOString(),
+      })),
+    };
+  }
+
   // ───────────── Internals ─────────────
 
   /** Service.rating / reviewsCount from all PUBLISHED reviews of the service (caller holds the service row lock). */
