@@ -43,6 +43,10 @@ export interface OverviewDto {
     }[];
   };
   staffToday: { staffId: string; nameAr: string; bookings: number; done: number; maxDailyBookings: number | null }[];
+  /** Every non-cancelled booking today, for the per-specialist timeline. */
+  timeline: { id: string; staffId: string; staffName: string; startTime: string; endTime: string; status: string; serviceNameAr: string; customerName: string | null }[];
+  /** The most recently created bookings (any date). */
+  latestBookings: { id: string; createdAt: string; date: string; startTime: string; status: string; source: string; serviceNameAr: string; customerName: string | null; total: number | null }[];
   /** Today and the 6 days after it: non-cancelled bookings per day. */
   nextDays: { date: string; bookings: number }[];
   /** The 14 days ending today: non-cancelled bookings and billed value per day. */
@@ -123,6 +127,19 @@ export class OverviewService {
       staffMap.set(r.staffId, s);
     }
 
+    const timeline = todayLive.map((r) => ({
+      id: r.id, staffId: r.staffId, staffName: r.staff.nameAr, startTime: r.startTime, endTime: r.endTime, status: r.status,
+      serviceNameAr: r.serviceNameAr, customerName: r.customer?.name ?? null,
+    }));
+    const latestRows = await this.prisma.booking.findMany({
+      where: { branchId }, orderBy: { createdAt: 'desc' }, take: 8,
+      select: { id: true, createdAt: true, date: true, startTime: true, status: true, source: true, serviceNameAr: true, totalPayable: true, customer: { select: { name: true } } },
+    });
+    const latestBookings = latestRows.map((r) => ({
+      id: r.id, createdAt: r.createdAt.toISOString(), date: fromDbDate(r.date), startTime: r.startTime, status: r.status, source: r.source,
+      serviceNameAr: r.serviceNameAr, customerName: r.customer?.name ?? null, total: money ? sar(r.totalPayable) : null,
+    }));
+
     // Series
     const perDay = (date: string) => live.filter((r) => r.day === date);
     const nextDays = Array.from({ length: 7 }, (_, i) => addDays(today, i)).map((date) => ({ date, bookings: perDay(date).length }));
@@ -184,6 +201,8 @@ export class OverviewService {
         upcoming,
       },
       staffToday: [...staffMap.values()].sort((a, b) => b.bookings - a.bookings),
+      timeline,
+      latestBookings,
       nextDays,
       trend,
       month: { current, previous },

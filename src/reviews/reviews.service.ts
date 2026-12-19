@@ -130,6 +130,16 @@ export class ReviewsService {
       });
       if (changed.count !== 1) throw invalidTransition();
       const cache = await this.recomputeServiceRating(tx, current.serviceId);
+      // First publication: the specialist hears about it (her rating page shows the review).
+      if (status === 'PUBLISHED' && current.status !== 'PUBLISHED' && current.staffId) {
+        const staff = await tx.staff.findUnique({ where: { id: current.staffId }, select: { userId: true } });
+        if (staff?.userId) {
+          await tx.notification.create({ data: {
+            userId: staff.userId, type: 'STAFF_REVIEW_PUBLISHED',
+            titleAr: 'تقييم جديد ليكِ', bodyAr: `عميلة قيّمت جلستها بـ ${current.rating} من 5.`, data: { reviewId: id },
+          } });
+        }
+      }
       await this.audit.record(tx, {
         actorUserId: actor.id,
         action: status === 'PUBLISHED' ? 'REVIEW_PUBLISHED' : 'REVIEW_HIDDEN',

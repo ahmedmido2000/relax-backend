@@ -788,6 +788,13 @@ export class BookingsService {
       await this.adminNotifier?.recordStaffDecline(tx, {
         bookingId: id, serviceNameAr: row.serviceNameAr, date: fromDbDate(row.date), startTime: row.startTime, staffNameAr: staff?.nameAr ?? '', reason: text,
       });
+      // The customer learns her booking is being moved to another specialist (no reason, no staff name).
+      await tx.notification.create({ data: {
+        userId: row.customerId, type: 'CUSTOMER_BOOKING_REASSIGNING',
+        titleAr: 'بنرتّب أخصائية لحجزك',
+        bodyAr: `حجز ${row.serviceNameAr} يوم ${fromDbDate(row.date)} الساعة ${row.startTime} لسه قائم، وبنرتّب له أخصائية. هنبلغك أول ما يتأكد.`,
+        data: { bookingId: id },
+      } });
     });
     return this.getForStaff(actor.id, id);
   }

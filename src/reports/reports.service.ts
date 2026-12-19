@@ -35,6 +35,16 @@ export interface ReportSummaryDto {
   staff: { staffId: string; nameAr: string; bookings: number; completed: number; billed: number; averageRating: number | null }[];
   branches: { branchId: string; nameAr: string; bookings: number; billed: number }[];
   customers: { new: number; withBookings: number; returning: number };
+  /** Detailed reports */
+  staffDetail: { staffId: string; nameAr: string; bookings: number; completed: number; cancelled: number; noShow: number; billed: number; paid: number; reviews: number; averageRating: number | null }[];
+  servicesDetail: { name: string; bookings: number; completed: number; cancelled: number; billed: number; share: number }[];
+  topCustomers: { customerId: string; name: string; phone: string | null; bookings: number; billed: number; paid: number; lastDate: string }[];
+  /** Local hour of the session start (Riyadh) → non-cancelled bookings. */
+  byHour: { hour: number; bookings: number }[];
+  /** 0 = Sunday … 6 = Saturday → non-cancelled bookings. */
+  byWeekday: { weekday: number; bookings: number; billed: number }[];
+  tax: { billed: number; vat: number; net: number; byMonth: { month: string; billed: number; vat: number }[] };
+  loyalty: { pointsEarned: number; pointsRedeemed: number; customersEarning: number; walletCredits: number; walletDebits: number; giftCardsIssued: number; giftCardsValue: number };
 }
 
 /** Dashboard reports: one summary over a local-date range (booking dates), optionally one branch. Read-only. */
@@ -53,7 +63,8 @@ export class ReportsService {
       where,
       select: {
         id: true, customerId: true, staffId: true, branchId: true, packageId: true, status: true, source: true, date: true,
-        serviceNameAr: true, totalPayable: true, paidAmount: true, discountAmount: true, deliveryFee: true, vatAmount: true,
+        serviceNameAr: true, totalPayable: true, paidAmount: true, discountAmount: true, deliveryFee: true, vatAmount: true, startTime: true,
+        customer: { select: { name: true, phone: true } },
       },
     });
     const live = rows.filter((r) => r.status !== 'CANCELLED');
@@ -115,7 +126,81 @@ export class ReportsService {
     const customerIds = new Set(live.map((r) => r.customerId));
     const returning = new Set(earlier.map((e) => e.customerId).filter((id) => customerIds.has(id))).size;
 
+    // ---- Detailed reports ----
+    const rangeStart = new Date(toInstant(q.from, 0));
+    const rangeEnd = new Date(toInstant(q.to, 24 * 60));
+    const allStaffIds = [...new Set(rows.map((r) => r.staffId))];
+    const [allStaffRows, reviewCounts, loyaltyRows, walletRows, giftRows] = await Promise.all([
+      this.prisma.staff.findMany({ where: { id: { in: allStaffIds } }, select: { id: true, nameAr: true } }),
+      this.prisma.review.groupBy({ by: ['staffId'], where: { staffId: { in: allStaffIds }, status: 'PUBLISHED' }, _count: true }),
+      this.prisma.loyaltyTransaction.findMany({ where: { createdAt: { gte: rangeStart, lt: rangeEnd } }, select: { type: true, points: true, customerId: true } }),
+      this.prisma.walletTransaction.findMany({ where: { createdAt: { gte: rangeStart, lt: rangeEnd } }, select: { amount: true } }),
+      this.prisma.giftCard.findMany({ where: { createdAt: { gte: rangeStart, lt: rangeEnd } }, select: { amount: true } }),
+    ]);
+    const allStaffNames = new Map(allStaffRows.map((x) => [x.id, x.nameAr]));
+    const reviewCount = new Map(reviewCounts.map((x) => [x.staffId, x._count]));
+    const staffDetailMap = new Map<string, { bookings: number; completed: number; cancelled: number; noShow: number; billed: Prisma.Decimal; paid: Prisma.Decimal }>();
+    const serviceDetailMap = new Map<string, { bookings: number; completed: number; cancelled: number; billed: Prisma.Decimal }>();
+    const customerMap = new Map<string, { name: string; phone: string | null; bookings: number; billed: Prisma.Decimal; paid: Prisma.Decimal; lastDate: string }>();
+    const hourMap = new Map<number, number>();
+    const weekdayMap = new Map<number, { bookings: number; billed: Prisma.Decimal }>();
+    const monthMap = new Map<string, { billed: Prisma.Decimal; vat: Prisma.Decimal }>();
+    for (const r of rows) {
+      const cancelled = r.status === 'CANCELLED';
+      const sd = staffDetailMap.get(r.staffId) ?? { bookings: 0, completed: 0, cancelled: 0, noShow: 0, billed: ZERO(), paid: ZERO() };
+      sd.bookings += 1; sd.paid = sd.paid.add(r.paidAmount);
+      if (cancelled) sd.cancelled += 1; else sd.billed = sd.billed.add(r.totalPayable);
+      if (r.status === 'COMPLETED') sd.completed += 1;
+      if (r.status === 'NO_SHOW') sd.noShow += 1;
+      staffDetailMap.set(r.staffId, sd);
+      const sv = serviceDetailMap.get(r.serviceNameAr) ?? { bookings: 0, completed: 0, cancelled: 0, billed: ZERO() };
+      sv.bookings += 1;
+      if (cancelled) sv.cancelled += 1; else sv.billed = sv.billed.add(r.totalPayable);
+      if (r.status === 'COMPLETED') sv.completed += 1;
+      serviceDetailMap.set(r.serviceNameAr, sv);
+      if (cancelled) continue;
+      const d = fromDbDate(r.date);
+      const c = customerMap.get(r.customerId) ?? { name: r.customer?.name ?? '', phone: r.customer?.phone ?? null, bookings: 0, billed: ZERO(), paid: ZERO(), lastDate: d };
+      c.bookings += 1; c.billed = c.billed.add(r.totalPayable); c.paid = c.paid.add(r.paidAmount); if (d > c.lastDate) c.lastDate = d;
+      customerMap.set(r.customerId, c);
+      const h = Number(r.startTime.slice(0, 2));
+      hourMap.set(h, (hourMap.get(h) ?? 0) + 1);
+      const wd = new Date(`${d}T00:00:00Z`).getUTCDay();
+      const w = weekdayMap.get(wd) ?? { bookings: 0, billed: ZERO() };
+      weekdayMap.set(wd, { bookings: w.bookings + 1, billed: w.billed.add(r.totalPayable) });
+      const mk = d.slice(0, 7);
+      const mm = monthMap.get(mk) ?? { billed: ZERO(), vat: ZERO() };
+      monthMap.set(mk, { billed: mm.billed.add(r.totalPayable), vat: mm.vat.add(r.vatAmount) });
+    }
+    const vatTotal = sum(live, (r) => r.vatAmount);
+    const walletCredits = walletRows.reduce((s2, w) => (w.amount.gt(0) ? s2.add(w.amount) : s2), ZERO());
+    const walletDebits = walletRows.reduce((s2, w) => (w.amount.lt(0) ? s2.add(w.amount.neg()) : s2), ZERO());
+
     return {
+      staffDetail: [...staffDetailMap].map(([staffId, v]) => ({
+        staffId, nameAr: allStaffNames.get(staffId) ?? '', bookings: v.bookings, completed: v.completed, cancelled: v.cancelled, noShow: v.noShow,
+        billed: sar(v.billed), paid: sar(v.paid), reviews: reviewCount.get(staffId) ?? 0, averageRating: round1(rating.get(staffId)),
+      })).sort((a, b) => b.billed - a.billed),
+      servicesDetail: [...serviceDetailMap].map(([name, v]) => ({
+        name, bookings: v.bookings, completed: v.completed, cancelled: v.cancelled, billed: sar(v.billed),
+        share: billed.isZero() ? 0 : Math.round(v.billed.div(billed).toNumber() * 1000) / 10,
+      })).sort((a, b) => b.billed - a.billed),
+      topCustomers: [...customerMap].map(([customerId, v]) => ({
+        customerId, name: v.name, phone: v.phone, bookings: v.bookings, billed: sar(v.billed), paid: sar(v.paid), lastDate: v.lastDate,
+      })).sort((a, b) => b.billed - a.billed).slice(0, 20),
+      byHour: [...hourMap].sort(([a], [b]) => a - b).map(([hour, bookings]) => ({ hour, bookings })),
+      byWeekday: Array.from({ length: 7 }, (_, wd) => ({ weekday: wd, bookings: weekdayMap.get(wd)?.bookings ?? 0, billed: sar(weekdayMap.get(wd)?.billed) })),
+      tax: {
+        billed: sar(billed), vat: sar(vatTotal), net: sar(billed.sub(vatTotal)),
+        byMonth: [...monthMap].sort(([a], [b]) => a.localeCompare(b)).map(([month, v]) => ({ month, billed: sar(v.billed), vat: sar(v.vat) })),
+      },
+      loyalty: {
+        pointsEarned: loyaltyRows.filter((l) => l.type === 'EARNED').reduce((n, l) => n + l.points, 0),
+        pointsRedeemed: -loyaltyRows.filter((l) => l.type === 'REDEEMED').reduce((n, l) => n + l.points, 0),
+        customersEarning: new Set(loyaltyRows.filter((l) => l.type === 'EARNED').map((l) => l.customerId)).size,
+        walletCredits: sar(walletCredits), walletDebits: sar(walletDebits),
+        giftCardsIssued: giftRows.length, giftCardsValue: sar(giftRows.reduce((s2, g) => s2.add(g.amount), ZERO())),
+      },
       from: q.from,
       to: q.to,
       branchId: q.branchId ?? null,
