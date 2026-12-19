@@ -5,7 +5,7 @@ services:
     name: relax-backend
     runtime: node
     plan: free
-    region: frankfurt
+    region: virginia
     buildCommand: npm ci --include=dev && npx prisma generate && npm run build
     # Migrations run on every start (the free plan has no pre-deploy step); they are idempotent.
     startCommand: npx prisma migrate deploy && node dist/main.js
