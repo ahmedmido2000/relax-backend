@@ -46,7 +46,7 @@ export type TemplateOverride = Partial<Record<keyof TemplateText, string | null>
 /** The customer's booking page (rating lives there). Absolute with MAIL_LINK_BASE_URL, site-relative otherwise. */
 export function reviewLink(bookingId: string): string {
   const base = (process.env.MAIL_LINK_BASE_URL ?? '').trim().replace(/\/+$/, '');
-  return `${base}/client/bookings?booking=${encodeURIComponent(bookingId)}`;
+  return `${base}/client/bookings?review=${encodeURIComponent(bookingId)}`;
 }
 
 function varsAr(e: CustomerEvent): Record<string, string> {
