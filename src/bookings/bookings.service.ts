@@ -474,7 +474,7 @@ export class BookingsService {
 
   /** W2-F4: `scope` = the caller's branch scope (undefined / 'ALL' = every branch). */
   async list(query: AdminBookingQueryDto, scope?: BranchScope): Promise<AdminBookingDto[]> {
-    const rows = await this.prisma.booking.findMany({ where: this.adminWhere(query, scope), orderBy: [{ startsAt: 'asc' }, { id: 'asc' }], ...pageArgs(query) });
+    const rows = await this.prisma.booking.findMany({ where: this.adminWhere(query, scope), orderBy: query.sort === 'newest' ? [{ createdAt: 'desc' }, { id: 'desc' }] : [{ startsAt: 'asc' }, { id: 'asc' }], ...pageArgs(query) });
     return this.toAdminDtos(rows);
   }
 
@@ -914,6 +914,7 @@ function toCustomerDto(b: BookingRow): CustomerBookingDto {
     cancellationFeePercent: b.cancellationFeePercent,
     paymentStatus: b.paymentStatus,
     paidAmount: moneyToApi(b.paidAmount),
+    remainingAmount: moneyToApi(Prisma.Decimal.max(b.totalPayable.minus(b.paidAmount), 0)),
     createdAt: b.createdAt.toISOString(),
   };
 }

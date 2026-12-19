@@ -10,6 +10,7 @@ import { moneyFromApi, moneyToApi } from '../common/money.js';
 import { Prisma, type Booking, type Payment } from '../generated/prisma/client.js';
 import type { PaymentMethod } from '../generated/prisma/enums.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+import type { BranchScope } from '../rbac/access.js';
 import { MAX_ORDER_AMOUNT_SAR, validateMoney } from '../pricing/pricing-engine.js';
 import {
   bookingPaymentStatus,
@@ -18,7 +19,7 @@ import {
   PAYABLE_BOOKING_STATUSES,
   sumAmounts,
 } from './payment-rules.js';
-import type { AdminPaymentDto, AdminPaymentQueryDto, PaymentDto, SubmitPaymentDto } from './dto/payment.dto.js';
+import type { AdminPaymentDto, AdminPaymentQueryDto, PaymentDto, RecordPaymentDto, SubmitPaymentDto } from './dto/payment.dto.js';
 import type { CustomerContactDto } from '../bookings/dto/booking.dto.js';
 import {
   creditLoyaltyIfEarned,
@@ -217,6 +218,53 @@ export class PaymentsService {
     if (unique.length === 0) return new Map();
     const users = await this.prisma.user.findMany({ where: { id: { in: unique } }, select: { id: true, name: true, email: true, phone: true } });
     return new Map(users.map((u) => [u.id, { name: u.name, email: u.email ?? null, phone: u.phone ?? null }]));
+  }
+
+  /**
+   * Admin: records a payment taken outside the site (cash, card terminal, bank transfer) as CONFIRMED, then recomputes
+   * the booking's paid amount. Partial amounts are allowed; the amount may not exceed the outstanding amount, where a
+   * customer's PENDING transfer still counts as taken. Same lock order and side effects as a confirmation.
+   */
+  async record(actor: AuthUser, dto: RecordPaymentDto, scope: BranchScope = 'ALL', now: Date = new Date()): Promise<AdminPaymentDto> {
+    if (validateMoney(dto.amount, 'amount', { positive: true, max: MAX_ORDER_AMOUNT_SAR }).length > 0) {
+      throw new AppException(ErrorCode.VALIDATION_FAILED, HttpStatus.BAD_REQUEST);
+    }
+    const amount = moneyFromApi(dto.amount);
+    const reference = dto.reference?.trim() || null;
+    const result = await this.prisma.$transaction(async (tx) => {
+      const booking = await this.lockBooking(tx, dto.bookingId);
+      // Branch-scoped admin: a booking outside her branches gets the same answer as a missing one.
+      if (scope !== 'ALL' && !(booking.branchId && scope.includes(booking.branchId))) throw bookingNotFound();
+      if (!PAYABLE_BOOKING_STATUSES.includes(booking.status)) throw new AppException(ErrorCode.BOOKING_NOT_PAYABLE, HttpStatus.CONFLICT);
+      const rows = await tx.payment.findMany({ where: { bookingId: booking.id, status: { in: ['PENDING', 'CONFIRMED'] } } });
+      const open = outstandingAmount(
+        booking.totalPayable,
+        sumAmounts(rows.filter((r) => r.status === 'CONFIRMED')),
+        sumAmounts(rows.filter((r) => r.status === 'PENDING')),
+      );
+      if (amount.gt(open)) throw exceedsOutstanding(open);
+      const created = await tx.payment.create({
+        data: {
+          bookingId: booking.id, customerId: booking.customerId, method: dto.method, amount, reference,
+          status: 'CONFIRMED', reviewedAt: now, reviewedByUserId: actor.id,
+        },
+      });
+      const confirmed = await this.applyConfirmedPayments(tx, booking);
+      await this.audit.record(tx, {
+        actorUserId: actor.id,
+        action: 'PAYMENT_RECORDED',
+        entityType: 'PAYMENT',
+        entityId: created.id,
+        after: { bookingId: booking.id, method: dto.method, amount: moneyToApi(amount), bookingPaidAmount: moneyToApi(confirmed) },
+      });
+      await creditLoyaltyIfEarned(tx, this.audit, booking.id, actor.id);
+      await earnCommissionIfEligible(tx, this.audit, booking.id, actor.id);
+      const ev = paymentEvent('PAYMENT_CONFIRMED', created, booking);
+      await this.notifier?.record(tx, ev);
+      return { id: created.id, event: ev };
+    });
+    await this.notifier?.email(result.event); // only after the commit
+    return this.get(result.id);
   }
 
   /** PENDING -> CONFIRMED once; recomputes the booking's paid amount and payment status. */

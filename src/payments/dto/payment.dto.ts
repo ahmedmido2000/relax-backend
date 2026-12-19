@@ -1,6 +1,6 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { PageQueryDto } from '../../common/paging.js';
-import { IsEnum, IsInt, IsNumber, IsOptional, IsString, Matches, Max, MaxLength, Min, MinLength } from 'class-validator';
+import { IsEnum, IsIn, IsInt, IsNumber, IsOptional, IsString, Matches, Max, MaxLength, Min, MinLength } from 'class-validator';
 import { Trim } from '../../common/validation.js';
 import { BookingStatus, PaymentMethod, PaymentStatus } from '../../generated/prisma/enums.js';
 import { CustomerContactDto } from '../../bookings/dto/booking.dto.js';
@@ -10,7 +10,10 @@ import { CustomerContactDto } from '../../bookings/dto/booking.dto.js';
  * required) and no amount; the server converts points to SAR. WALLET and LOYALTY_POINTS are confirmed immediately.
  */
 export class SubmitPaymentDto {
-  @ApiProperty({ enum: PaymentMethod }) @IsEnum(PaymentMethod) method!: PaymentMethod;
+  /** CARD is recorded by an admin only (RecordPaymentDto). */
+  @ApiProperty({ enum: ['CASH', 'BANK_TRANSFER', 'WALLET', 'LOYALTY_POINTS'] })
+  @IsIn(['CASH', 'BANK_TRANSFER', 'WALLET', 'LOYALTY_POINTS'])
+  method!: Exclude<PaymentMethod, 'CARD'>;
   @ApiPropertyOptional({ description: 'SAR, max 2 decimals; at most the booking outstanding amount. Not for LOYALTY_POINTS.', example: 400.5 })
   @IsOptional()
   @IsNumber({ maxDecimalPlaces: 2, allowNaN: false, allowInfinity: false })
@@ -27,6 +30,24 @@ export class SubmitPaymentDto {
   @Trim()
   @IsString()
   @MinLength(4)
+  @MaxLength(100)
+  @Matches(/^[\p{L}\p{N} ._\-/#]+$/u)
+  reference?: string;
+}
+
+/** Admin: a payment taken outside the site (cash, card terminal, bank transfer), recorded as CONFIRMED at once. */
+export class RecordPaymentDto {
+  @ApiProperty() @IsString() @MaxLength(100) bookingId!: string;
+  @ApiProperty({ enum: ['CASH', 'CARD', 'BANK_TRANSFER'] }) @IsIn(['CASH', 'CARD', 'BANK_TRANSFER']) method!: 'CASH' | 'CARD' | 'BANK_TRANSFER';
+  @ApiProperty({ description: 'SAR, max 2 decimals; at most the booking outstanding amount', example: 200 })
+  @IsNumber({ maxDecimalPlaces: 2, allowNaN: false, allowInfinity: false })
+  @Min(0.01)
+  amount!: number;
+  @ApiPropertyOptional({ description: 'Receipt / transfer reference (optional)', maxLength: 100 })
+  @IsOptional()
+  @Trim()
+  @IsString()
+  @MinLength(2)
   @MaxLength(100)
   @Matches(/^[\p{L}\p{N} ._\-/#]+$/u)
   reference?: string;

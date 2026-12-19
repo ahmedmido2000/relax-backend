@@ -609,6 +609,8 @@ model BookingAddon {
 enum PaymentMethod {
   CASH
   BANK_TRANSFER
+  /// Card on a POS / mada terminal, recorded by an admin only (no card data is stored).
+  CARD
   /// F6: paid from the customer's wallet ledger (confirmed immediately).
   WALLET
   /// F6: paid with loyalty points at pointValueSar each (confirmed immediately).

@@ -96,6 +96,8 @@ export class AdminBookingQueryDto extends PageQueryDto {
   @ApiPropertyOptional({ enum: ['SERVICE', 'PACKAGE'] }) @IsOptional() @IsIn(['SERVICE', 'PACKAGE']) kind?: 'SERVICE' | 'PACKAGE';
   /** Customer name, phone or email (partial). */
   @ApiPropertyOptional() @IsOptional() @Trim() @IsString() @MaxLength(100) q?: string;
+  /** session (default): by session time, earliest first. newest: most recently created first. */
+  @ApiPropertyOptional({ enum: ['session', 'newest'] }) @IsOptional() @IsIn(['session', 'newest']) sort?: 'session' | 'newest';
 }
 
 /** Dashboard: a customer entered by an admin (phone booking etc.). Matched by phone to an existing customer first. */
@@ -177,6 +179,7 @@ export class CustomerBookingDto {
   @ApiProperty({ enum: BookingPaymentStatus, description: 'P5: from CONFIRMED manual payments; separate from status' })
   paymentStatus!: BookingPaymentStatus;
   @ApiProperty({ description: 'P5: sum of CONFIRMED payments (SAR)' }) paidAmount!: number;
+  @ApiProperty({ description: 'Total payable minus confirmed payments (SAR, never negative)' }) remainingAmount!: number;
   @ApiProperty() createdAt!: string;
 }
 

@@ -4,9 +4,10 @@ import { setTotal } from '../common/paging.js';
 import { ApiConflictResponse, ApiCreatedResponse, ApiOkResponse, ApiTags } from '@nestjs/swagger';
 import { CurrentUser, Roles, type AuthUser } from '../auth/auth.decorators.js';
 import { ApiAuthErrors, ApiNotFoundError, ApiValidationError, ErrorResponseDto } from '../common/swagger.js';
-import { AdminPaymentDto, AdminPaymentQueryDto, PaymentDto, RejectPaymentDto, SubmitPaymentDto } from './dto/payment.dto.js';
+import { AdminPaymentDto, AdminPaymentQueryDto, PaymentDto, RecordPaymentDto, RejectPaymentDto, SubmitPaymentDto } from './dto/payment.dto.js';
 import { PaymentsService } from './payments.service.js';
 import { Permissions } from '../rbac/permissions.decorator.js';
+import { branchScope } from '../rbac/access.js';
 
 /** P5: the caller's own booking payments (CLIENT). */
 @ApiTags('payments')
@@ -56,6 +57,16 @@ export class PaymentsController {
   @ApiNotFoundError('PAYMENT_NOT_FOUND')
   get(@Param('id') id: string): Promise<AdminPaymentDto> {
     return this.payments.get(id);
+  }
+
+  @Permissions('payments:confirm')
+  @Post()
+  @ApiCreatedResponse({ type: AdminPaymentDto })
+  @ApiValidationError()
+  @ApiNotFoundError('BOOKING_NOT_FOUND')
+  @ApiConflictResponse({ type: ErrorResponseDto, description: 'BOOKING_NOT_PAYABLE, PAYMENT_AMOUNT_EXCEEDS_OUTSTANDING' })
+  record(@CurrentUser() user: AuthUser, @Body() dto: RecordPaymentDto): Promise<AdminPaymentDto> {
+    return this.payments.record(user, dto, branchScope(user.access, 'payments:confirm'));
   }
 
   @Permissions('payments:confirm')
