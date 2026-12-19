@@ -81,6 +81,9 @@ export class StaffBookingDto {
   @ApiProperty({ type: String, nullable: true }) customerNotes!: string | null;
   @ApiPropertyOptional({ type: Object, nullable: true, description: 'Site: copy of the saved address chosen at booking (AddressDto shape)' }) address!: Record<string, unknown> | null;
   @ApiProperty({ description: 'Customer name and phone only' }) customer!: { name: string; phone: string | null };
+  @ApiProperty({ description: 'SAR, VAT-inclusive, computed by the server' }) totalPayable!: number;
+  @ApiProperty({ description: 'SAR still to collect' }) amountDue!: number;
+  @ApiProperty({ enum: ['UNPAID', 'PARTIALLY_PAID', 'PAID'] }) paymentStatus!: string;
 }
 
 export class AdminBookingQueryDto extends PageQueryDto {

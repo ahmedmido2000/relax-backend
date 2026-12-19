@@ -781,6 +781,9 @@ export class BookingsService {
         customerNotes: b.customerNotes,
         address: (b.addressSnapshot as Record<string, unknown> | null) ?? null,
         customer: { name: c?.name ?? '', phone: c?.phone ?? null },
+        totalPayable: moneyToApi(b.totalPayable),
+        amountDue: Math.max(0, moneyToApi(b.totalPayable.minus(b.paidAmount))),
+        paymentStatus: b.paymentStatus,
       };
     });
   }
