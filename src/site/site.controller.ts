@@ -6,6 +6,7 @@ import { PublicFormRateLimit } from '../common/rate-limit.js';
 import { ApiAuthErrors, ApiNotFoundError, ApiValidationError, ErrorResponseDto } from '../common/swagger.js';
 import { Permissions } from '../rbac/permissions.decorator.js';
 import {
+  ContactFollowUpDto,
   ContactMessageDto,
   ContactMessageQueryDto,
   CreateContactMessageDto,
@@ -75,6 +76,16 @@ export class MyContactMessagesController {
   @ApiOkResponse({ type: [MyContactMessageDto] })
   list(@CurrentUser() user: AuthUser): Promise<MyContactMessageDto[]> {
     return this.site.listMyContactMessages(user.id);
+  }
+
+  /** Her answer in the conversation of one of her messages. */
+  @Post(':id/reply')
+  @HttpCode(200)
+  @ApiOkResponse({ type: MyContactMessageDto })
+  @ApiNotFoundError('CONTACT_MESSAGE_NOT_FOUND')
+  @ApiValidationError()
+  followUp(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: ContactFollowUpDto): Promise<MyContactMessageDto> {
+    return this.site.customerFollowUp(user.id, id, dto.body);
   }
 }
 

@@ -1097,10 +1097,27 @@ model ContactMessage {
   updatedAt  DateTime             @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   customer User? @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  replies  ContactMessageReply[]
 
   @@index([status, createdAt])
   @@index([kind, status])
   @@map("contact_messages")
+}
+
+/// One entry of the conversation on a contact message: an admin reply or the customer's follow-up.
+model ContactMessageReply {
+  id           String   @id @default(cuid())
+  messageId    String   @map("message_id")
+  /// ADMIN or CUSTOMER (CHECK constraint in the migration).
+  authorRole   String   @map("author_role")
+  authorUserId String?  @map("author_user_id")
+  body         String
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  message ContactMessage @relation(fields: [messageId], references: [id], onDelete: Cascade)
+
+  @@index([messageId, createdAt])
+  @@map("contact_message_replies")
 }
 
 enum GiftCardOrderStatus {

@@ -20,6 +20,13 @@ export class CreateContactMessageDto {
   @Honeypot() @IsOptional() @IsString() @MaxLength(200) website?: string;
 }
 
+export class ContactThreadEntryDto {
+  @ApiProperty() id!: string;
+  @ApiProperty({ enum: ['ADMIN', 'CUSTOMER'] }) authorRole!: 'ADMIN' | 'CUSTOMER';
+  @ApiProperty() body!: string;
+  @ApiProperty() createdAt!: string;
+}
+
 export class ContactMessageDto {
   @ApiProperty() id!: string;
   @ApiProperty() name!: string;
@@ -35,6 +42,7 @@ export class ContactMessageDto {
   @ApiProperty() createdAt!: string;
   @ApiProperty({ type: String, nullable: true }) reply!: string | null;
   @ApiProperty({ type: String, nullable: true }) repliedAt!: string | null;
+  @ApiProperty({ type: () => [ContactThreadEntryDto], description: 'Conversation after the first message, oldest first' }) thread!: ContactThreadEntryDto[];
 }
 
 /** The customer's own view of her messages / complaints (no internal admin note). */
@@ -48,6 +56,7 @@ export class MyContactMessageDto {
   @ApiProperty() createdAt!: string;
   @ApiProperty({ type: String, nullable: true }) reply!: string | null;
   @ApiProperty({ type: String, nullable: true }) repliedAt!: string | null;
+  @ApiProperty({ type: () => [ContactThreadEntryDto], description: 'Conversation after the first message, oldest first' }) thread!: ContactThreadEntryDto[];
 }
 
 export class ContactMessageQueryDto {
@@ -126,4 +135,8 @@ export class UploadedImageDto {
   @ApiProperty({ example: '/api/v1/uploads/images/ckx.jpg', description: 'Use as imageUrl on services, packages and categories' }) url!: string;
   @ApiProperty() bytes!: number;
   @ApiProperty({ example: 'image/jpeg' }) contentType!: string;
+}
+
+export class ContactFollowUpDto {
+  @ApiProperty({ minLength: 2, maxLength: 2000 }) @Trim() @IsString() @MinLength(2) @MaxLength(2000) body!: string;
 }
