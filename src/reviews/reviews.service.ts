@@ -165,10 +165,10 @@ export class ReviewsService {
   }
 
   /**
-   * Staff portal: the caller's own PUBLISHED reviews (approved by the admin) and their average. Customer first name
-   * only, as on the public site. Errors: STAFF_PROFILE_NOT_FOUND (403).
+   * Staff portal: the caller's own PUBLISHED reviews (approved by the admin) and their average. Customer full
+   * name included (the specialist served her). Errors: STAFF_PROFILE_NOT_FOUND (403).
    */
-  async listOwnAsStaff(userId: string): Promise<{ average: number | null; count: number; items: { id: string; rating: number; comment: string | null; serviceNameAr: string | null; customerFirstName: string; sessionDate: string | null; createdAt: string }[] }> {
+  async listOwnAsStaff(userId: string): Promise<{ average: number | null; count: number; items: { id: string; rating: number; comment: string | null; serviceNameAr: string | null; customerName: string; sessionDate: string | null; createdAt: string }[] }> {
     const staff = await this.prisma.staff.findUnique({ where: { userId }, select: { id: true, active: true } });
     if (!staff || !staff.active) throw new AppException(ErrorCode.STAFF_PROFILE_NOT_FOUND, HttpStatus.FORBIDDEN);
     const where = { staffId: staff.id, status: 'PUBLISHED' as const };
@@ -185,7 +185,7 @@ export class ReviewsService {
         rating: r.rating,
         comment: r.comment,
         serviceNameAr: services.get(r.serviceId) ?? null,
-        customerFirstName: publicFirstName(names.get(r.customerId)),
+        customerName: names.get(r.customerId)?.trim() || publicFirstName(undefined),
         sessionDate: r.booking?.date ? r.booking.date.toISOString().slice(0, 10) : null,
         createdAt: r.createdAt.toISOString(),
       })),
