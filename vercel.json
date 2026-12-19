@@ -3,12 +3,12 @@
   "installCommand": "npm ci --include=dev",
   "buildCommand": "npx prisma generate && npm run build",
   "regions": [
-    "fra1"
+    "iad1"
   ],
   "crons": [
     {
       "path": "/api/v1/internal/jobs/run",
-      "schedule": "0 * * * *"
+      "schedule": "0 3 * * *"
     }
   ]
 }
