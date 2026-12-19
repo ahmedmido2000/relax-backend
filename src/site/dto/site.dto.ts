@@ -33,6 +33,8 @@ export class ContactMessageDto {
   @ApiProperty({ enum: ContactMessageKind }) kind!: ContactMessageKind;
   @ApiProperty({ type: String, nullable: true }) bookingId!: string | null;
   @ApiProperty() createdAt!: string;
+  @ApiProperty({ type: String, nullable: true }) reply!: string | null;
+  @ApiProperty({ type: String, nullable: true }) repliedAt!: string | null;
 }
 
 /** The customer's own view of her messages / complaints (no internal admin note). */
@@ -44,11 +46,17 @@ export class MyContactMessageDto {
   @ApiProperty({ type: String, nullable: true }) bookingId!: string | null;
   @ApiProperty({ enum: ContactMessageStatus }) status!: ContactMessageStatus;
   @ApiProperty() createdAt!: string;
+  @ApiProperty({ type: String, nullable: true }) reply!: string | null;
+  @ApiProperty({ type: String, nullable: true }) repliedAt!: string | null;
 }
 
 export class ContactMessageQueryDto {
   @ApiPropertyOptional({ enum: ContactMessageStatus }) @IsOptional() @IsEnum(ContactMessageStatus) status?: ContactMessageStatus;
   @ApiPropertyOptional({ enum: ContactMessageKind }) @IsOptional() @IsEnum(ContactMessageKind) kind?: ContactMessageKind;
+}
+
+export class ReplyContactMessageDto {
+  @ApiProperty({ maxLength: 2000 }) @Trim() @IsString() @MinLength(2) @MaxLength(2000) reply!: string;
 }
 
 export class UpdateContactMessageDto {

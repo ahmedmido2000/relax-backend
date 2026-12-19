@@ -1,4 +1,5 @@
-import { HttpStatus, Injectable, Logger, Optional } from '@nestjs/common';
+import { HttpStatus, Inject, Injectable, Logger, Optional } from '@nestjs/common';
+import { MAIL_PROVIDER, type MailProvider } from '../mail/mail.provider.js';
 import { normalizeSaudiMobile } from '../account/dto/account.dto.js';
 import { AuditService } from '../audit/audit.service.js';
 import type { AuthUser } from '../auth/auth.decorators.js';
@@ -50,6 +51,7 @@ export class SiteService {
     private readonly giftCards: GiftCardsService,
     /** Gift notices to the buyer and the recipient (optional for unit tests). */
     @Optional() private readonly giftNotifier?: GiftNotifier,
+    @Optional() @Inject(MAIL_PROVIDER) private readonly mail?: MailProvider,
   ) {}
 
   // ---------- Contact messages ----------
@@ -85,6 +87,7 @@ export class SiteService {
     const rows = await this.prisma.contactMessage.findMany({ where: { customerId }, orderBy: { createdAt: 'desc' }, take: 100 });
     return rows.map((r) => ({
       id: r.id, kind: r.kind, subject: r.subject, message: r.message, bookingId: r.bookingId, status: r.status, createdAt: r.createdAt.toISOString(),
+      reply: r.reply, repliedAt: r.repliedAt?.toISOString() ?? null,
     }));
   }
 
@@ -99,6 +102,44 @@ export class SiteService {
       });
       return updated;
     });
+    return toContactDto(row);
+  }
+
+  /**
+   * Admin reply to a message or complaint: stored (the sender sees it in her account), status REPLIED, an in-app
+   * notice when she has an account and an email when she left one. Errors: CONTACT_MESSAGE_NOT_FOUND (404).
+   */
+  async replyContactMessage(actor: AuthUser, id: string, reply: string): Promise<ContactMessageDto> {
+    const existing = await this.prisma.contactMessage.findUnique({ where: { id } });
+    if (!existing) throw new AppException(ErrorCode.CONTACT_MESSAGE_NOT_FOUND, HttpStatus.NOT_FOUND);
+    const text = reply.trim();
+    const row = await this.prisma.$transaction(async (tx) => {
+      const updated = await tx.contactMessage.update({ where: { id }, data: { reply: text, repliedAt: new Date(), status: 'REPLIED' } });
+      await this.audit.record(tx, {
+        actorUserId: actor.id, action: 'CONTACT_MESSAGE_REPLIED', entityType: 'CONTACT_MESSAGE', entityId: id,
+        before: { status: existing.status }, after: { status: 'REPLIED' },
+      });
+      if (existing.customerId) {
+        await tx.notification.create({ data: {
+          userId: existing.customerId, type: 'CUSTOMER_CONTACT_REPLY',
+          titleAr: existing.kind === 'COMPLAINT' ? 'رد على شكواكِ' : 'رد على رسالتكِ',
+          bodyAr: text.length > 180 ? `${text.slice(0, 180)}…` : text,
+          data: { messageId: id },
+        } });
+      }
+      return updated;
+    });
+    if (existing.email && this.mail?.sendNotification) {
+      try {
+        await this.mail.sendNotification({
+          kind: 'CONTACT_REPLY', to: existing.email, recipientName: existing.name,
+          subject: existing.kind === 'COMPLAINT' ? 'رد ليتس ريلاكس على شكواكِ' : 'رد ليتس ريلاكس على رسالتكِ',
+          lines: [`أهلاً ${existing.name}،`, text, existing.subject ? `بخصوص: ${existing.subject}` : ''].filter(Boolean),
+        });
+      } catch (err) {
+        this.logger.warn(`contact reply email failed: ${(err as Error).message}`);
+      }
+    }
     return toContactDto(row);
   }
 
@@ -232,6 +273,7 @@ export class SiteService {
 const toContactDto = (r: ContactMessage): ContactMessageDto => ({
   id: r.id, name: r.name, phone: r.phone, email: r.email, subject: r.subject, message: r.message,
   status: r.status, adminNote: r.adminNote, customerId: r.customerId, kind: r.kind, bookingId: r.bookingId, createdAt: r.createdAt.toISOString(),
+  reply: r.reply, repliedAt: r.repliedAt?.toISOString() ?? null,
 });
 
 function publicContent(c: SiteContentDto, publicView: boolean, now: Date): SiteContentDto {

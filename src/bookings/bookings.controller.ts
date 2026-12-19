@@ -17,6 +17,7 @@ import {
   StaffBookingDto,
   UpdateBookingStatusDto,
   UpdateStaffBookingStatusDto,
+  DeclineStaffBookingDto,
 } from './dto/booking.dto.js';
 import { Permissions } from '../rbac/permissions.decorator.js';
 import { branchScope, hasPermission } from '../rbac/access.js';
@@ -140,6 +141,16 @@ export class StaffBookingsController {
   @ApiConflictResponse({ type: ErrorResponseDto, description: 'BOOKING_INVALID_TRANSITION (not CONFIRMED, not started yet, or changed concurrently)' })
   updateStatus(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: UpdateStaffBookingStatusDto): Promise<StaffBookingDto> {
     return this.bookings.updateStatusAsStaff(user, id, dto.status);
+  }
+
+  /** Decline an assigned booking before it starts; it returns to PENDING for the admin to reassign. */
+  @Post(':id/decline')
+  @HttpCode(200)
+  @ApiOkResponse({ type: StaffBookingDto })
+  @ApiNotFoundError('BOOKING_NOT_FOUND')
+  @ApiConflictResponse({ type: ErrorResponseDto, description: 'BOOKING_INVALID_TRANSITION (already started or not PENDING/CONFIRMED)' })
+  decline(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: DeclineStaffBookingDto): Promise<StaffBookingDto> {
+    return this.bookings.declineAsStaff(user, id, dto.reason);
   }
 }
 

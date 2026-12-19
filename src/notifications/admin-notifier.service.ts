@@ -49,6 +49,17 @@ export class AdminNotifier {
     });
   }
 
+  /** The assigned specialist declined a booking: every active admin gets an in-app notice to reassign it. */
+  async recordStaffDecline(tx: Db, a: { bookingId: string; serviceNameAr: string; date: string; startTime: string; staffNameAr: string; reason?: string | null }): Promise<void> {
+    const admins = await tx.user.findMany({ where: { role: 'ADMIN', active: true }, select: { id: true } });
+    await this.notifications.notifyMany(tx, admins.map((u) => u.id), {
+      type: 'ADMIN_BOOKING_STAFF_DECLINED',
+      titleAr: 'أخصائية اعتذرت عن حجز',
+      bodyAr: `${a.staffNameAr} اعتذرت عن ${a.serviceNameAr} يوم ${a.date} الساعة ${a.startTime}${a.reason ? ` (السبب: ${a.reason})` : ''}. الحجز رجع بانتظار التأكيد، اختر أخصائية تانية.`,
+      data: { bookingId: a.bookingId },
+    });
+  }
+
   /** Recipients: ADMIN_NOTIFY_EMAILS when set, otherwise every active admin with an email. */
   async recipients(): Promise<{ to: string; name: string }[]> {
     const configured = (this.config.get<string>('ADMIN_NOTIFY_EMAILS') ?? '')

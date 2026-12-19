@@ -16,6 +16,7 @@ import {
   PutSiteContentDto,
   SiteContentDto,
   UpdateContactMessageDto,
+  ReplyContactMessageDto,
   UpdateGiftCardOrderDto,
   UploadedImageDto,
 } from './dto/site.dto.js';
@@ -119,6 +120,17 @@ export class SiteAdminController {
   @ApiNotFoundError('CONTACT_MESSAGE_NOT_FOUND')
   updateContactMessage(@CurrentUser() actor: AuthUser, @Param('id') id: string, @Body() dto: UpdateContactMessageDto): Promise<ContactMessageDto> {
     return this.site.updateContactMessage(actor, id, dto);
+  }
+
+  /** Reply to the sender (stored, in-app notice, email). */
+  @Permissions('bookings:update')
+  @Post('contact-messages/:id/reply')
+  @HttpCode(200)
+  @ApiOkResponse({ type: ContactMessageDto })
+  @ApiValidationError()
+  @ApiNotFoundError('CONTACT_MESSAGE_NOT_FOUND')
+  replyContactMessage(@CurrentUser() actor: AuthUser, @Param('id') id: string, @Body() dto: ReplyContactMessageDto): Promise<ContactMessageDto> {
+    return this.site.replyContactMessage(actor, id, dto.reply);
   }
 
   @Permissions('gift-cards:read')

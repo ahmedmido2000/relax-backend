@@ -13,3 +13,8 @@ assert.equal(checkStaffTransition('IN_PROGRESS', 'COMPLETED', start, after), nul
 assert.equal(checkStaffTransition('IN_PROGRESS', 'NO_SHOW', start, after), 'INVALID_TRANSITION');
 assert.equal(checkStaffTransition('COMPLETED', 'IN_PROGRESS', start, after), 'INVALID_TRANSITION');
 console.log('staff transitions: 7 checks passed');
+import { checkAdminTransition } from '../src/bookings/booking-rules.js';
+assert.equal(checkAdminTransition('PENDING', 'CONFIRMED', start, after), 'TIME_PASSED');
+assert.equal(checkAdminTransition('PENDING', 'CONFIRMED', start, before), null);
+assert.equal(checkAdminTransition('PENDING', 'CANCELLED', start, after), null);
+console.log('admin confirm after start: 3 checks passed');

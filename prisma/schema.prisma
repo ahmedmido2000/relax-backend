@@ -1090,6 +1090,9 @@ model ContactMessage {
   bookingId  String?              @map("booking_id")
   status     ContactMessageStatus @default(NEW)
   adminNote  String?              @map("admin_note")
+  /// Admin reply, shown to the sender in her account and emailed to her.
+  reply      String?
+  repliedAt  DateTime?            @map("replied_at") @db.Timestamptz(3)
   createdAt  DateTime             @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt  DateTime             @updatedAt @map("updated_at") @db.Timestamptz(3)
 

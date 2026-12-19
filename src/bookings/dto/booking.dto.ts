@@ -65,6 +65,15 @@ export class UpdateStaffBookingStatusDto {
   status!: 'ON_THE_WAY' | 'IN_PROGRESS' | 'COMPLETED' | 'NO_SHOW';
 }
 
+/** Staff declines an assigned booking (optional reason for the admin). */
+export class DeclineStaffBookingDto {
+  @ApiPropertyOptional({ maxLength: 300 })
+  @IsOptional()
+  @IsString()
+  @MaxLength(300)
+  reason?: string;
+}
+
 /** Staff view of an assigned booking: what is needed for the visit. No prices, payments or customer/staff ids. */
 export class StaffBookingDto {
   @ApiProperty() id!: string;

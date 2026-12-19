@@ -706,7 +706,16 @@ export class BookingsService {
 
   async listForStaff(userId: string): Promise<StaffBookingDto[]> {
     const staffId = await this.ownStaffId(userId);
-    const rows = await this.prisma.booking.findMany({ where: { staffId }, orderBy: { startsAt: 'asc' }, take: 200 });
+    const all = await this.prisma.booking.findMany({ where: { staffId }, orderBy: { startsAt: 'asc' }, take: 200 });
+    // Requests she declined stay assigned to her until the admin reassigns them: hide them while still PENDING.
+    const pendingIds = all.filter((b) => b.status === 'PENDING').map((b) => b.id);
+    const declined = pendingIds.length
+      ? new Set((await this.prisma.auditLog.findMany({
+          where: { action: 'BOOKING_STAFF_DECLINED', actorUserId: userId, entityId: { in: pendingIds } },
+          select: { entityId: true },
+        })).map((a) => a.entityId))
+      : new Set<string | null>();
+    const rows = all.filter((b) => !(b.status === 'PENDING' && declined.has(b.id)));
     return this.toStaffDtos(await this.withAddonsMany(rows));
   }
 
@@ -748,6 +757,38 @@ export class BookingsService {
     });
     const kind = CUSTOMER_EVENT_FOR_STATUS[to];
     if (kind) await this.notifier?.email(bookingEvent(kind, row));
+    return this.getForStaff(actor.id, id);
+  }
+
+  /**
+   * The assigned specialist declines a booking before it starts (PENDING or CONFIRMED): it goes back to PENDING so
+   * the admin reassigns and confirms it; admins are notified. The customer is not notified (the booking stays).
+   * Errors: BOOKING_NOT_FOUND, BOOKING_INVALID_TRANSITION (409: other status, already started, or changed meanwhile).
+   */
+  async declineAsStaff(actor: AuthUser, id: string, reason: string | undefined, now: Date = new Date()): Promise<StaffBookingDto> {
+    const staffId = await this.ownStaffId(actor.id);
+    const row = await this.prisma.booking.findUnique({ where: { id } });
+    if (!row || row.staffId !== staffId) throw notFound();
+    if (!['PENDING', 'CONFIRMED'].includes(row.status) || now.getTime() >= row.startsAt.getTime()) {
+      throw new AppException(ErrorCode.BOOKING_INVALID_TRANSITION, HttpStatus.CONFLICT, { from: row.status, reason: 'CANNOT_DECLINE' });
+    }
+    const staff = await this.prisma.staff.findUnique({ where: { id: staffId }, select: { nameAr: true } });
+    const text = reason?.trim().slice(0, 300) || null;
+    await this.prisma.$transaction(async (tx) => {
+      const changed = await tx.booking.updateMany({ where: { id, staffId, status: row.status }, data: { status: 'PENDING' } });
+      if (changed.count !== 1) throw new AppException(ErrorCode.BOOKING_INVALID_TRANSITION, HttpStatus.CONFLICT, { reason: 'CHANGED_CONCURRENTLY' });
+      await this.audit.record(tx, {
+        actorUserId: actor.id,
+        action: 'BOOKING_STAFF_DECLINED',
+        entityType: 'BOOKING',
+        entityId: id,
+        before: { status: row.status },
+        after: { status: 'PENDING', reason: text },
+      });
+      await this.adminNotifier?.recordStaffDecline(tx, {
+        bookingId: id, serviceNameAr: row.serviceNameAr, date: fromDbDate(row.date), startTime: row.startTime, staffNameAr: staff?.nameAr ?? '', reason: text,
+      });
+    });
     return this.getForStaff(actor.id, id);
   }
 

@@ -25,11 +25,13 @@ const ADMIN_TRANSITIONS: Record<BookingStatus, readonly BookingStatus[]> = {
   NO_SHOW: [],
 };
 
-export type TransitionProblem = 'INVALID_TRANSITION' | 'NOT_STARTED_YET' | null;
+export type TransitionProblem = 'INVALID_TRANSITION' | 'NOT_STARTED_YET' | 'TIME_PASSED' | null;
 
 /** Admin status change check. COMPLETED and NO_SHOW are only possible once the booking start time has passed. */
 export function checkAdminTransition(from: BookingStatus, to: BookingStatus, startsAt: Date, now: Date): TransitionProblem {
   if (!ADMIN_TRANSITIONS[from].includes(to)) return 'INVALID_TRANSITION';
+  // A request nobody confirmed before its start time cannot be confirmed afterwards (only cancelled).
+  if (from === 'PENDING' && to === 'CONFIRMED' && now.getTime() >= startsAt.getTime()) return 'TIME_PASSED';
   // A session the staff member already marked as started may be finished at any time (she can start early).
   if ((to === 'COMPLETED' || to === 'NO_SHOW') && from !== 'IN_PROGRESS' && now.getTime() < startsAt.getTime()) return 'NOT_STARTED_YET';
   return null;
