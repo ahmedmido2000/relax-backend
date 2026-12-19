@@ -1,0 +1,30 @@
+# Render blueprint for a test deployment (free plan). Secrets are entered in the Render dashboard (sync: false),
+# never in this file. Database: an external PostgreSQL (e.g. Neon) given as DATABASE_URL.
+services:
+  - type: web
+    name: relax-backend
+    runtime: node
+    plan: free
+    region: frankfurt
+    buildCommand: npm ci --include=dev && npx prisma generate && npm run build
+    # Migrations run on every start (the free plan has no pre-deploy step); they are idempotent.
+    startCommand: npx prisma migrate deploy && node dist/main.js
+    healthCheckPath: /api/v1/health
+    envVars:
+      - key: NODE_VERSION
+        value: 24.11.0
+      - key: NODE_ENV
+        value: production
+      - key: DATABASE_URL
+        sync: false
+      - key: JWT_SECRET
+        generateValue: true
+      - key: JWT_EXPIRES_IN
+        value: 7d
+      - key: CORS_ORIGINS
+        sync: false
+      - key: CRON_SECRET
+        generateValue: true
+      # Free plan disk is temporary: uploaded images are lost on each deploy or restart.
+      - key: UPLOADS_DIR
+        value: /tmp/uploads
