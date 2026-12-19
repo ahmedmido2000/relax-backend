@@ -1,9 +1,9 @@
-import { Body, Controller, Get, Headers, HttpCode, Post, Res } from '@nestjs/common';
+import { Body, Controller, Get, Headers, HttpCode, Patch, Post, Res } from '@nestjs/common';
 import { LANG_HEADER } from '../common/locale.interceptor.js';
 import { localeFromHeader } from '../common/locale.js';
 import { JwtService } from '@nestjs/jwt';
 import type { Response } from 'express';
-import { ApiForbiddenResponse, ApiOkResponse, ApiTags, ApiUnauthorizedResponse } from '@nestjs/swagger';
+import { ApiConflictResponse, ApiForbiddenResponse, ApiOkResponse, ApiTags, ApiUnauthorizedResponse } from '@nestjs/swagger';
 import { LoginRateLimit } from '../common/rate-limit.js';
 import { ApiAuthErrors, ApiRateLimitError, ApiValidationError, ErrorResponseDto } from '../common/swagger.js';
 import { AllowPendingPasswordChange, CurrentUser, Public, type AuthUser } from './auth.decorators.js';
@@ -12,6 +12,7 @@ import { AuthUserDto, LoginResponseDto, LogoutResponseDto, SessionResponseDto } 
 import { clearSessionCookie, setSessionCookie } from './session-cookie.js';
 import { ChangePasswordDto } from './dto/change-password.dto.js';
 import { LoginDto } from './dto/login.dto.js';
+import { UpdateOwnProfileDto } from './dto/update-own-profile.dto.js';
 
 @ApiTags('auth')
 @Controller('auth')
@@ -80,5 +81,18 @@ export class AuthController {
     @Res({ passthrough: true }) res: Response,
   ): Promise<SessionResponseDto> {
     return this.toSession(res, await this.auth.changePassword(user.id, dto.currentPassword, dto.newPassword));
+  }
+
+  /**
+   * A dashboard account edits its own name and sign-in email (a new email needs currentPassword).
+   * Errors: FORBIDDEN (customer accounts use PATCH /me/profile), AUTH_CURRENT_PASSWORD_INVALID (400), EMAIL_TAKEN (409).
+   */
+  @Patch('profile')
+  @ApiOkResponse({ type: AuthUserDto })
+  @ApiValidationError()
+  @ApiAuthErrors()
+  @ApiConflictResponse({ type: ErrorResponseDto, description: 'EMAIL_TAKEN' })
+  updateOwnProfile(@CurrentUser() user: AuthUser, @Body() dto: UpdateOwnProfileDto): Promise<AuthUserDto> {
+    return this.auth.updateOwnProfile(user.id, dto);
   }
 }

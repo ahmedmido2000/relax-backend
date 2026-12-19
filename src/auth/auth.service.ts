@@ -92,6 +92,45 @@ export class AuthService {
     });
     return this.issueSession(updated);
   }
+
+  /**
+   * A dashboard account (not a customer) edits its own name and sign-in email. A new email needs the current
+   * password and must be unused. Errors: FORBIDDEN (customer), AUTH_CURRENT_PASSWORD_INVALID (400), EMAIL_TAKEN (409).
+   */
+  async updateOwnProfile(userId: string, input: { name: string; email?: string; currentPassword?: string }): Promise<AuthUserDto> {
+    const user = await this.prisma.user.findUnique({ where: { id: userId } });
+    if (!user || !user.active) throw new AppException(ErrorCode.UNAUTHENTICATED, HttpStatus.UNAUTHORIZED);
+    if (user.role === 'CLIENT') throw new AppException(ErrorCode.FORBIDDEN, HttpStatus.FORBIDDEN);
+    const name = input.name.trim();
+    if (name.length < 2) throw new AppException(ErrorCode.VALIDATION_FAILED, HttpStatus.BAD_REQUEST);
+    const email = input.email?.trim().toLowerCase();
+    const emailChanges = !!email && email !== (user.email ?? '').toLowerCase();
+    if (emailChanges) {
+      const valid = !!user.passwordHash && !!input.currentPassword && (await argon2.verify(user.passwordHash, input.currentPassword).catch(() => false));
+      if (!valid) throw new AppException(ErrorCode.AUTH_CURRENT_PASSWORD_INVALID, HttpStatus.BAD_REQUEST);
+      const taken = await this.prisma.user.findFirst({ where: { email: { equals: email, mode: 'insensitive' }, id: { not: userId } }, select: { id: true } });
+      if (taken) throw new AppException(ErrorCode.EMAIL_TAKEN, HttpStatus.CONFLICT);
+    }
+    try {
+      const updated = await this.prisma.$transaction(async (tx) => {
+        const u = await tx.user.update({ where: { id: userId }, data: { name, ...(emailChanges ? { email } : {}) } });
+        await this.audit.record(tx, {
+          actorUserId: userId,
+          action: 'AUTH_PROFILE_UPDATED',
+          entityType: 'USER',
+          entityId: userId,
+          before: { name: user.name, email: user.email },
+          after: { name: u.name, email: u.email },
+        });
+        return u;
+      });
+      return toAuthUser(updated);
+    } catch (err) {
+      if ((err as { code?: string }).code === 'P2002') throw new AppException(ErrorCode.EMAIL_TAKEN, HttpStatus.CONFLICT);
+      throw err;
+    }
+  }
+
 }
 
 export function toAuthUser(user: User): AuthUserDto {
