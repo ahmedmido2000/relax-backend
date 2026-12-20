@@ -9,6 +9,7 @@ import { ErrorCode } from '../common/error-codes.js';
 import { moneyFromApi, moneyToApi } from '../common/money.js';
 import { Prisma, type Booking, type Payment } from '../generated/prisma/client.js';
 import type { PaymentMethod } from '../generated/prisma/enums.js';
+import { AdminNotifier, type PaymentSubmittedAlert } from '../notifications/admin-notifier.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import type { BranchScope } from '../rbac/access.js';
 import { MAX_ORDER_AMOUNT_SAR, validateMoney } from '../pricing/pricing-engine.js';
@@ -48,6 +49,8 @@ export class PaymentsService {
     private readonly audit: AuditService,
     /** P7: customer notifications (in-app inside the transaction, email after commit). Optional for unit tests. */
     @Optional() private readonly notifier?: CustomerNotifier,
+    /** Tells the team a manual payment is waiting for review. Optional for unit tests. */
+    @Optional() private readonly adminNotifier?: AdminNotifier,
   ) {}
 
   /**
@@ -135,7 +138,13 @@ export class PaymentsService {
           ...(dto.method === 'LOYALTY_POINTS' ? { points: dto.points, pointValueSar: pointValue!.toNumber() } : {}),
         },
       });
-      if (!internal) return { payment: created, event: null };
+      if (!internal) {
+        const alert: PaymentSubmittedAlert = {
+          paymentId: created.id, bookingId, method: dto.method as 'BANK_TRANSFER' | 'CASH', amount: moneyToApi(amount), reference,
+        };
+        await this.adminNotifier?.recordPayment(tx, alert);
+        return { payment: created, event: null, alert };
+      }
 
       // Ledger debit: at most one per payment (unique payment_id in both ledgers).
       if (dto.method === 'WALLET') {
@@ -161,9 +170,10 @@ export class PaymentsService {
       await earnCommissionIfEligible(tx, this.audit, booking.id, customer.id); // W2-F3
       const ev = paymentEvent('PAYMENT_CONFIRMED', created, booking);
       await this.notifier?.record(tx, ev);
-      return { payment: created, event: ev };
+      return { payment: created, event: ev, alert: null };
     });
     if (result.event) await this.notifier?.email(result.event); // P7: only after the commit
+    if (result.alert) await this.adminNotifier?.emailPayment(result.alert);
     return toPaymentDto(result.payment);
   }
 

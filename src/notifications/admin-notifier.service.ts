@@ -14,6 +14,18 @@ export interface NewBookingAlert {
 }
 
 export const NEW_BOOKING_TYPE = 'ADMIN_NEW_BOOKING';
+export const PAYMENT_SUBMITTED_TYPE = 'ADMIN_PAYMENT_SUBMITTED';
+
+/** A manual payment (bank transfer / cash) the customer submitted, waiting for the team's review. */
+export interface PaymentSubmittedAlert {
+  paymentId: string;
+  bookingId: string;
+  method: 'BANK_TRANSFER' | 'CASH';
+  amount: number;
+  reference: string | null;
+}
+
+const METHOD_AR = { BANK_TRANSFER: 'تحويل بنكي', CASH: 'كاش' } as const;
 
 /**
  * New booking alerts for the team (decision 2026-12-16): every booking a customer makes on the website starts as
@@ -58,6 +70,47 @@ export class AdminNotifier {
       bodyAr: `${a.staffNameAr} اعتذرت عن ${a.serviceNameAr} يوم ${a.date} الساعة ${a.startTime}${a.reason ? ` (السبب: ${a.reason})` : ''}. الحجز رجع بانتظار التأكيد، اختر أخصائية تانية.`,
       data: { bookingId: a.bookingId },
     });
+  }
+
+  private paymentMessage(a: PaymentSubmittedAlert): { titleAr: string; bodyAr: string } {
+    return { titleAr: 'دفعة جديدة بانتظار المراجعة', bodyAr: `${a.amount} ر.س ${METHOD_AR[a.method]}${a.reference ? ` (مرجع ${a.reference})` : ''}. راجعها وأكدها أو ارفضها.` };
+  }
+
+  /** A customer submitted a manual payment: in-app notice to every active admin, in the payment's transaction. */
+  async recordPayment(tx: Db, a: PaymentSubmittedAlert): Promise<void> {
+    const admins = await tx.user.findMany({ where: { role: 'ADMIN', active: true }, select: { id: true } });
+    const { titleAr, bodyAr } = this.paymentMessage(a);
+    await this.notifications.notifyMany(tx, admins.map((u) => u.id), {
+      type: PAYMENT_SUBMITTED_TYPE, titleAr, bodyAr, data: { bookingId: a.bookingId, paymentId: a.paymentId },
+    });
+  }
+
+  /** The same alert by email after the commit. Never throws; logs no address or content. */
+  async emailPayment(a: PaymentSubmittedAlert): Promise<void> {
+    try {
+      if (!this.mail.sendNotification) return;
+      const booking = await this.prisma.booking.findUnique({
+        where: { id: a.bookingId },
+        select: { serviceNameAr: true, date: true, startTime: true, totalPayable: true, customer: { select: { name: true, phone: true } } },
+      });
+      if (!booking) return;
+      const base = this.config.get<string>('MAIL_LINK_BASE_URL');
+      const lines = [
+        'عميلة سجّلت دفعة وهي بانتظار مراجعتك.',
+        `العميلة: ${booking.customer.name}${booking.customer.phone ? ` (${booking.customer.phone})` : ''}`,
+        `المبلغ: ${a.amount} ر.س (${METHOD_AR[a.method]})`,
+        ...(a.reference ? [`المرجع: ${a.reference}`] : []),
+        `الحجز: ${booking.serviceNameAr} يوم ${booking.date.toISOString().slice(0, 10)} الساعة ${booking.startTime}`,
+        `إجمالي الحجز: ${Number(booking.totalPayable)} ر.س`,
+        ...(base ? [`للمراجعة: ${base.replace(/\/+$/, '')}/admin/bookings?tab=payments`] : []),
+      ];
+      const { titleAr } = this.paymentMessage(a);
+      for (const r of await this.recipients()) {
+        await this.mail.sendNotification({ kind: PAYMENT_SUBMITTED_TYPE, to: r.to, recipientName: r.name, subject: `${titleAr} - ليتس ريلاكس`, lines });
+      }
+    } catch {
+      this.logger.error('Payment alert email could not be sent.');
+    }
   }
 
   /** Recipients: ADMIN_NOTIFY_EMAILS when set, otherwise every active admin with an email. */
