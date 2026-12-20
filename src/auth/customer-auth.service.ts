@@ -7,7 +7,7 @@ import { ErrorCode } from '../common/error-codes.js';
 import type { AuthTokenPurpose, User } from '../generated/prisma/client.js';
 import { MAIL_PROVIDER, type AccountEmail, type MailProvider } from '../mail/mail.provider.js';
 import { PrismaService } from '../prisma/prisma.service.js';
-import { hashPassword, isAcceptablePassword } from './password-policy.js';
+import { hashPassword, isAcceptableCustomerPassword } from './password-policy.js';
 
 /** Verification links stay valid for 24 h, reset links for 30 min. */
 export const EMAIL_VERIFICATION_TTL_MS = 24 * 60 * 60 * 1000;
@@ -41,7 +41,7 @@ export class CustomerAuthService {
 
   /** Creates an unverified CLIENT and emails a verification token. Existing emails get the same answer. */
   async register(name: string, email: string, password: string, locale: Locale = 'ar'): Promise<void> {
-    if (!isAcceptablePassword(password)) throw new AppException(ErrorCode.VALIDATION_FAILED, HttpStatus.BAD_REQUEST);
+    if (!isAcceptableCustomerPassword(password)) throw new AppException(ErrorCode.VALIDATION_FAILED, HttpStatus.BAD_REQUEST);
     // Hash first in every case so an existing email does not answer measurably faster.
     const passwordHash = await hashPassword(password);
     const existing = await this.prisma.user.findUnique({ where: { email } });
@@ -113,7 +113,7 @@ export class CustomerAuthService {
    * and every other open reset token of the account is invalidated. Does not verify the email.
    */
   async resetPassword(rawToken: string, newPassword: string): Promise<void> {
-    if (!isAcceptablePassword(newPassword)) throw new AppException(ErrorCode.VALIDATION_FAILED, HttpStatus.BAD_REQUEST);
+    if (!isAcceptableCustomerPassword(newPassword)) throw new AppException(ErrorCode.VALIDATION_FAILED, HttpStatus.BAD_REQUEST);
     const passwordHash = await hashPassword(newPassword);
     await this.prisma.$transaction(async (tx) => {
       const userId = await this.consumeToken(tx, rawToken, 'PASSWORD_RESET');

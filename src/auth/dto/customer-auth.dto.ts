@@ -1,9 +1,9 @@
 import { ApiProperty } from '@nestjs/swagger';
 import { IsEmail, IsString, Matches, MaxLength, MinLength } from 'class-validator';
 import { ASCII_EMAIL, NormalizeEmail, Trim } from '../../common/validation.js';
-import { PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH, PASSWORD_PATTERN } from '../password-policy.js';
+import { CUSTOMER_PASSWORD_MIN_LENGTH, PASSWORD_MAX_LENGTH } from '../password-policy.js';
 
-const PASSWORD_DESCRIPTION = `${PASSWORD_MIN_LENGTH}-${PASSWORD_MAX_LENGTH} characters, at least one letter and one digit`;
+const PASSWORD_DESCRIPTION = `${CUSTOMER_PASSWORD_MIN_LENGTH}-${PASSWORD_MAX_LENGTH} characters, any characters`;
 
 export class RegisterCustomerDto {
   @ApiProperty({ example: 'سارة أحمد' })
@@ -22,9 +22,8 @@ export class RegisterCustomerDto {
 
   @ApiProperty({ description: PASSWORD_DESCRIPTION })
   @IsString()
-  @MinLength(PASSWORD_MIN_LENGTH)
+  @MinLength(CUSTOMER_PASSWORD_MIN_LENGTH)
   @MaxLength(PASSWORD_MAX_LENGTH)
-  @Matches(PASSWORD_PATTERN)
   password!: string;
 }
 
@@ -48,9 +47,8 @@ export class TokenDto {
 export class ResetPasswordDto extends TokenDto {
   @ApiProperty({ description: PASSWORD_DESCRIPTION })
   @IsString()
-  @MinLength(PASSWORD_MIN_LENGTH)
+  @MinLength(CUSTOMER_PASSWORD_MIN_LENGTH)
   @MaxLength(PASSWORD_MAX_LENGTH)
-  @Matches(PASSWORD_PATTERN)
   newPassword!: string;
 }
 

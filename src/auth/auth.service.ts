@@ -10,7 +10,7 @@ import { ErrorCode } from '../common/error-codes.js';
 import type { User } from '../generated/prisma/client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import type { AuthUserDto, LoginResponseDto } from './dto/auth-user.dto.js';
-import { hashPassword, isAcceptablePassword } from './password-policy.js';
+import { hashPassword, isAcceptableCustomerPassword, isAcceptablePassword } from './password-policy.js';
 import type { JwtPayload } from './token-claims.js';
 
 @Injectable()
@@ -74,7 +74,8 @@ export class AuthService {
     const valid = await argon2.verify(user.passwordHash, currentPassword).catch(() => false);
     if (!valid) throw new AppException(ErrorCode.AUTH_CURRENT_PASSWORD_INVALID, HttpStatus.BAD_REQUEST);
     if (newPassword === currentPassword) throw new AppException(ErrorCode.AUTH_PASSWORD_REUSED, HttpStatus.BAD_REQUEST);
-    if (!isAcceptablePassword(newPassword)) throw new AppException(ErrorCode.VALIDATION_FAILED, HttpStatus.BAD_REQUEST);
+    const acceptable = user.role === 'CLIENT' ? isAcceptableCustomerPassword(newPassword) : isAcceptablePassword(newPassword);
+    if (!acceptable) throw new AppException(ErrorCode.VALIDATION_FAILED, HttpStatus.BAD_REQUEST);
     const passwordHash = await hashPassword(newPassword);
     const updated = await this.prisma.$transaction(async (tx) => {
       const u = await tx.user.update({
