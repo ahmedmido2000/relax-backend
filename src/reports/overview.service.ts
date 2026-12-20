@@ -56,6 +56,10 @@ export interface OverviewDto {
   trend: { date: string; bookings: number; billed: number | null }[];
   /** The chosen range: today vs yesterday, last 7 days vs the 7 before, or month to date vs the same days last month. */
   period: OverviewPeriodKind;
+  /** The selected range (day / week / month): bookings by status, specialist load, and bookings per specialist per day. */
+  rangeBookings: { total: number; byStatus: Record<string, number>; billed: number | null };
+  staffRange: { staffId: string; nameAr: string; bookings: number; done: number; maxDailyBookings: number | null }[];
+  staffDays: { staffId: string; nameAr: string; days: { date: string; bookings: number }[] }[];
   /** Same as `range` (kept for older clients). */
   month: { current: OverviewPeriodDto; previous: OverviewPeriodDto };
   range: { current: OverviewPeriodDto; previous: OverviewPeriodDto };
@@ -179,6 +183,30 @@ export class OverviewService {
         averageTicket: money && billedList.length ? sar(billed.div(billedList.length).toDecimalPlaces(2)) : money ? 0 : null,
       };
     };
+    // Selected range: status mix, specialist load and a specialist × day grid.
+    const inRange = withDate.filter((r) => r.day >= curFrom && r.day <= today);
+    const rangeLive = inRange.filter((r) => r.status !== 'CANCELLED');
+    const rangeByStatus: Record<string, number> = {};
+    for (const r of inRange) rangeByStatus[r.status] = (rangeByStatus[r.status] ?? 0) + 1;
+    const staffRangeMap = new Map<string, OverviewDto['staffRange'][number]>();
+    const staffDayMap = new Map<string, Map<string, number>>();
+    for (const r of rangeLive) {
+      const s = staffRangeMap.get(r.staffId) ?? { staffId: r.staffId, nameAr: r.staff.nameAr, bookings: 0, done: 0, maxDailyBookings: r.staff.maxDailyBookings };
+      s.bookings += 1;
+      if (r.status === 'COMPLETED' || r.status === 'NO_SHOW') s.done += 1;
+      staffRangeMap.set(r.staffId, s);
+      const days = staffDayMap.get(r.staffId) ?? new Map<string, number>();
+      days.set(r.day, (days.get(r.day) ?? 0) + 1);
+      staffDayMap.set(r.staffId, days);
+    }
+    const rangeDays: string[] = [];
+    for (let d = curFrom; d <= today; d = addDays(d, 1)) rangeDays.push(d);
+    const staffRange = [...staffRangeMap.values()].sort((a, b) => b.bookings - a.bookings);
+    const staffDays = staffRange.map((s) => ({
+      staffId: s.staffId, nameAr: s.nameAr,
+      days: rangeDays.map((date) => ({ date, bookings: staffDayMap.get(s.staffId)?.get(date) ?? 0 })),
+    }));
+
     const [current, previous] = await Promise.all([period(curFrom, today), period(prevFrom, prevTo)]);
     const monthLive = live.filter((r) => r.day >= curFrom && r.day <= today);
     const monthSources: Record<string, number> = {};
@@ -218,6 +246,9 @@ export class OverviewService {
       nextDays,
       trend,
       period: periodKind,
+      rangeBookings: { total: rangeLive.length, byStatus: rangeByStatus, billed: money ? sar(rangeLive.reduce((s, r) => s.add(r.totalPayable), ZERO())) : null },
+      staffRange,
+      staffDays,
       month: { current, previous },
       range: { current, previous },
       monthSources,
