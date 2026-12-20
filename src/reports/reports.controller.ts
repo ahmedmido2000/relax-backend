@@ -1,11 +1,11 @@
 import { Controller, Get, Query } from '@nestjs/common';
 import { ApiOkResponse, ApiProperty, ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
-import { IsOptional, IsString, Matches, MaxLength } from 'class-validator';
+import { IsIn, IsOptional, IsString, Matches, MaxLength } from 'class-validator';
 import { CurrentUser, Roles, type AuthUser } from '../auth/auth.decorators.js';
 import { ApiAuthErrors, ApiValidationError } from '../common/swagger.js';
 import { branchScope } from '../rbac/access.js';
 import { Permissions } from '../rbac/permissions.decorator.js';
-import { OverviewService, type OverviewDto } from './overview.service.js';
+import { OVERVIEW_PERIODS, OverviewService, type OverviewDto, type OverviewPeriodKind } from './overview.service.js';
 import { ReportsService, type ReportSummaryDto } from './reports.service.js';
 
 export class ReportQueryDto {
@@ -16,6 +16,8 @@ export class ReportQueryDto {
 
 export class OverviewQueryDto {
   @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(100) branchId?: string;
+  /** Range for the KPIs, sources and top services: today, the last 7 days, or month to date (default). */
+  @ApiPropertyOptional({ enum: OVERVIEW_PERIODS }) @IsOptional() @IsIn(OVERVIEW_PERIODS) period?: OverviewPeriodKind;
 }
 
 /** Dashboard reports (reports:read; branch-scoped roles see their branches only). */
@@ -35,7 +37,7 @@ export class ReportsController {
   @ApiOkResponse({ description: 'Today, next 7 days, 14-day trend, month to date vs last month, action items' })
   @ApiValidationError()
   overview(@CurrentUser() user: AuthUser, @Query() q: OverviewQueryDto): Promise<OverviewDto> {
-    return this.overviewService.overview(user.access, q.branchId);
+    return this.overviewService.overview(user.access, q.branchId, q.period);
   }
 
   @Permissions('reports:read')

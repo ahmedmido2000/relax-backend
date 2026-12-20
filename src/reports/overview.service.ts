@@ -16,6 +16,9 @@ export function addDays(date: string, days: number): string {
   return d.toISOString().slice(0, 10);
 }
 
+export const OVERVIEW_PERIODS = ['day', 'week', 'month'] as const;
+export type OverviewPeriodKind = (typeof OVERVIEW_PERIODS)[number];
+
 /** Money fields are null when the caller lacks reports:read; counts in `actions` are null without that area's permission. */
 export interface OverviewPeriodDto {
   from: string;
@@ -51,8 +54,11 @@ export interface OverviewDto {
   nextDays: { date: string; bookings: number }[];
   /** The 14 days ending today: non-cancelled bookings and billed value per day. */
   trend: { date: string; bookings: number; billed: number | null }[];
-  /** Month to date compared with the same days of the previous month. */
+  /** The chosen range: today vs yesterday, last 7 days vs the 7 before, or month to date vs the same days last month. */
+  period: OverviewPeriodKind;
+  /** Same as `range` (kept for older clients). */
   month: { current: OverviewPeriodDto; previous: OverviewPeriodDto };
+  range: { current: OverviewPeriodDto; previous: OverviewPeriodDto };
   monthSources: Record<string, number>;
   topServicesMonth: { name: string; bookings: number }[];
   actions: {
@@ -71,7 +77,7 @@ export interface OverviewDto {
 export class OverviewService {
   constructor(private readonly prisma: PrismaService) {}
 
-  async overview(access: AdminAccess | undefined, requestedBranch?: string, now = new Date()): Promise<OverviewDto> {
+  async overview(access: AdminAccess | undefined, requestedBranch?: string, periodKind: OverviewPeriodKind = 'month', now = new Date()): Promise<OverviewDto> {
     const can = (p: Parameters<typeof hasPermission>[1]) => hasPermission(access, p);
     const money = can('reports:read');
     const branchId = scopedBranchFilter(branchScope(access, 'bookings:read'), requestedBranch);
@@ -89,16 +95,21 @@ export class OverviewService {
       const candidate = addDays(prevMonthStart, dayOfMonth - 1);
       return candidate > lastOfPrev ? lastOfPrev : candidate;
     })();
+    // The KPI range and its comparison range.
+    const [curFrom, prevFrom, prevTo] =
+      periodKind === 'day' ? [today, addDays(today, -1), addDays(today, -1)]
+        : periodKind === 'week' ? [addDays(today, -6), addDays(today, -13), addDays(today, -7)]
+          : [monthStart, prevMonthStart, prevMonthEnd];
     const trendFrom = addDays(today, -13);
     const nextTo = addDays(today, 6);
-    const rangeFrom = [prevMonthStart, trendFrom].sort()[0]!;
+    const rangeFrom = [prevFrom, trendFrom].sort()[0]!;
     const rangeTo = nextTo;
 
     const rows = await this.prisma.booking.findMany({
       where: { branchId, date: { gte: toDbDate(rangeFrom), lte: toDbDate(rangeTo) } },
       select: {
         id: true, customerId: true, staffId: true, status: true, source: true, date: true, startTime: true, endTime: true,
-        serviceNameAr: true, totalPayable: true, paidAmount: true,
+        serviceNameAr: true, totalPayable: true, paidAmount: true, refundedAmount: true,
         customer: { select: { name: true } }, staff: { select: { nameAr: true, maxDailyBookings: true } }, branch: { select: { nameAr: true } },
       },
       orderBy: [{ date: 'asc' }, { startTime: 'asc' }],
@@ -162,13 +173,14 @@ export class OverviewService {
         cancelled: list.filter((r) => r.status === 'CANCELLED').length,
         noShow: list.filter((r) => r.status === 'NO_SHOW').length,
         billed: money ? sar(billed) : null,
-        paid: money ? sar(list.reduce((s, r) => s.add(r.paidAmount), ZERO())) : null,
+        // Collected and kept: what was paid minus what went back to the wallet on cancellation.
+        paid: money ? sar(list.reduce((s, r) => s.add(r.paidAmount).minus(r.refundedAmount ?? ZERO()), ZERO())) : null,
         newCustomers: await newCustomers(from, to),
         averageTicket: money && billedList.length ? sar(billed.div(billedList.length).toDecimalPlaces(2)) : money ? 0 : null,
       };
     };
-    const [current, previous] = await Promise.all([period(monthStart, today), period(prevMonthStart, prevMonthEnd)]);
-    const monthLive = live.filter((r) => r.day >= monthStart && r.day <= today);
+    const [current, previous] = await Promise.all([period(curFrom, today), period(prevFrom, prevTo)]);
+    const monthLive = live.filter((r) => r.day >= curFrom && r.day <= today);
     const monthSources: Record<string, number> = {};
     const services = new Map<string, number>();
     for (const r of monthLive) {
@@ -205,7 +217,9 @@ export class OverviewService {
       latestBookings,
       nextDays,
       trend,
+      period: periodKind,
       month: { current, previous },
+      range: { current, previous },
       monthSources,
       topServicesMonth,
       actions: {
