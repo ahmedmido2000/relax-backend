@@ -818,13 +818,14 @@ await check('inactive or unlinked staff profiles are refused (403 STAFF_PROFILE_
   await rejects(service.updateStatusAsStaff({ id: 'u-staff-off', role: 'STAFF' }, a.id, 'COMPLETED', AFTER_START), 'STAFF_PROFILE_NOT_FOUND', 403);
 });
 
-await check('customer privacy: staff view has customer name + phone only; no ids, prices, payments or other customers', async () => {
+await check('customer privacy: staff view has customer name + phone only, plus the amount to collect; no ids, prices or other customers', async () => {
   const { service, a } = await staffWorld();
   const view = await service.getForStaff('u-staff-a', a.id);
   assert.deepEqual(view.customer, { name: 'سارة', phone: '+966500000001' });
   assert.equal(view.serviceNameAr, 'مساج');
   const json = JSON.stringify(await service.listForStaff('u-staff-a'));
-  assert.ok(!/customerId|staffId|pricing|totalPayable|price|paymentStatus|paidAmount|cust-alice|منى|sara@example/.test(json), json);
+  // totalPayable, amountDue and paymentStatus are shown on purpose: the specialist collects cash at the visit.
+  assert.ok(!/customerId|staffId|pricing|"price|paidAmount|cust-alice|منى|sara@example/.test(json), json);
 });
 
 await check('admin identity: list/details include customer name, email and phone; missing phone -> null; missing account -> null', async () => {

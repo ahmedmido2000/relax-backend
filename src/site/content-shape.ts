@@ -59,6 +59,15 @@ export function contentShapeErrors(key: ContentKey, body: unknown): string[] {
     }
     return errors;
   }
+  if (key === 'contact') {
+    // Site contact details edited from the dashboard: call number (any Saudi format, unified 9200/800 included),
+    // WhatsApp number (digits with country code, for wa.me), email and working hours.
+    if (!str(b.phone, 30) || !/^\+?[0-9 ()-]{4,30}$/.test(String(b.phone))) errors.push('phone');
+    if (typeof b.whatsapp !== 'string' || !/^[0-9]{8,15}$/.test(b.whatsapp)) errors.push('whatsapp');
+    if (!str(b.email, 254) || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(b.email))) errors.push('email');
+    if (!optStr(b.hoursAr, 120)) errors.push('hoursAr');
+    return errors;
+  }
   if (key === 'faq') {
     if (!Array.isArray(b.items) || b.items.length > 200) return ['items'];
     b.items.forEach((it, i) => {

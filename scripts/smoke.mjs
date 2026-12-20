@@ -29,7 +29,7 @@ async function check(name, fn) {
 await check('public GET /cities returns 4 seeded cities with Arabic intact', async () => {
   const { status, json } = await call('GET', '/cities');
   assert.equal(status, 200);
-  assert.ok(json.length >= 4);
+  assert.ok(json.length >= 3); // Makkah was switched off (client request)
   const riyadh = json.find((c) => c.id === 'city-riyadh');
   assert.equal(riyadh.nameAr, 'الرياض');
   assert.equal(riyadh.nameEn, 'Riyadh');
@@ -90,10 +90,10 @@ await check('admin login -> token + ADMIN user, GET /auth/me works', async () =>
 });
 
 await check('admin toggles branch active and back', async () => {
-  const off = await call('PATCH', '/branches/branch-makkah', { token, body: { active: false } });
+  const off = await call('PATCH', '/branches/branch-jeddah', { token, body: { active: false } });
   assert.equal(off.status, 200);
   assert.equal(off.json.active, false);
-  const on = await call('PATCH', '/branches/branch-makkah', { token, body: { active: true } });
+  const on = await call('PATCH', '/branches/branch-jeddah', { token, body: { active: true } });
   assert.equal(on.json.active, true);
 });
 
@@ -119,8 +119,8 @@ await check('validation details are field + constraint codes (no English text)',
 });
 
 await check('PATCH with null clears optional branch text, then restores', async () => {
-  const before = (await call('GET', '/branches/branch-makkah')).json;
-  const cleared = await call('PATCH', '/branches/branch-makkah', {
+  const before = (await call('GET', '/branches/branch-jeddah')).json;
+  const cleared = await call('PATCH', '/branches/branch-jeddah', {
     token,
     body: { workingHoursSummaryAr: null, workingHoursSummaryEn: null, nameEn: null },
   });
@@ -128,7 +128,7 @@ await check('PATCH with null clears optional branch text, then restores', async 
   assert.equal(cleared.json.workingHoursSummary, '');
   assert.equal(cleared.json.workingHoursSummaryEn, null);
   assert.equal(cleared.json.nameEn, null);
-  const restored = await call('PATCH', '/branches/branch-makkah', {
+  const restored = await call('PATCH', '/branches/branch-jeddah', {
     token,
     body: {
       workingHoursSummaryAr: before.workingHoursSummary || null,
@@ -142,7 +142,7 @@ await check('PATCH with null clears optional branch text, then restores', async 
 });
 
 await check('PATCH with null on a required field -> 400 (not 500)', async () => {
-  const branch = await call('PATCH', '/branches/branch-makkah', { token, body: { phone: null, active: null } });
+  const branch = await call('PATCH', '/branches/branch-jeddah', { token, body: { phone: null, active: null } });
   assert.equal(branch.status, 400);
   assert.deepEqual(branch.json.error.details.fields.map((f) => f.field).sort(), ['active', 'phone']);
   const city = await call('PATCH', '/cities/city-makkah', { token, body: { nameAr: null } });
@@ -197,7 +197,7 @@ await check('public GET /services honours the SpaService contract (ids, fields, 
     // Add-ons: the mock add-on shape. Ids are not compared: admins can add/reorder/deactivate add-ons since S3B
     // (exact seeded add-on ids are checked by `npm run seed:parity` on fresh databases).
     for (const a of s.addons) {
-      assert.deepEqual(Object.keys(a).sort(), ['descriptionAr', 'durationMinutes', 'id', 'nameAr', 'price']);
+      assert.deepEqual(Object.keys(a).sort(), ['descriptionAr', 'descriptionEn', 'durationMinutes', 'id', 'nameAr', 'nameEn', 'price']); // En copies added for the English site
       assert.ok(hasArabic(a.nameAr) && hasArabic(a.descriptionAr));
       assert.ok(typeof a.price === 'number' && Number.isInteger(a.durationMinutes));
     }
@@ -476,7 +476,7 @@ await check('add-on deactivate/activate: admin sees inactive; public sees active
     assert.equal(pub.status, 200);
     assert.equal(pub.json.addons.some((x) => x.id === addonB), false, 'inactive add-on hidden from public');
     const visibleA = pub.json.addons.find((x) => x.id === addonA);
-    assert.deepEqual(visibleA, { id: addonA, nameAr: `إضافة معدلة ${stamp}`, price: 99.99, durationMinutes: 30, descriptionAr: 'وصف معدل' });
+    assert.deepEqual(visibleA, { id: addonA, nameAr: `إضافة معدلة ${stamp}`, nameEn: null, price: 99.99, durationMinutes: 30, descriptionAr: 'وصف معدل', descriptionEn: null });
   } finally {
     await call('PATCH', `/services/${smokeServiceId}`, { token, body: { active: false } });
   }
@@ -973,7 +973,7 @@ const hiddenBranchIds = [branchInOff.id, branchOff.id];
 async function assertVisitorView(callerToken, label) {
   const cities = await call('GET', '/cities', { token: callerToken });
   assert.equal(cities.status, 200);
-  assert.ok(cities.json.length >= 4, `${label}: seeded cities still listed`);
+  assert.ok(cities.json.length >= 3, `${label}: seeded cities still listed`);
   assert.ok(cities.json.every((c) => c.active === true), `${label}: only active cities`);
   for (const id of hiddenCityIds) {
     assert.ok(!cities.json.some((c) => c.id === id), `${label}: inactive city hidden from the list`);

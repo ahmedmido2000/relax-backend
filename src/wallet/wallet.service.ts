@@ -12,8 +12,8 @@ export const WALLET_RECENT_ENTRIES = 20;
 
 export interface WalletEntryDto {
   id: string;
-  /** CREDIT_ADMIN (+, manual credit), DEBIT_PAYMENT (-, WALLET payment) or CREDIT_GIFT_CARD (+, F7 redeemed card). */
-  type: 'CREDIT_ADMIN' | 'DEBIT_PAYMENT' | 'CREDIT_GIFT_CARD';
+  /** CREDIT_ADMIN (+, manual credit), DEBIT_PAYMENT (-, WALLET payment), CREDIT_GIFT_CARD (+, F7 redeemed card) or CREDIT_REFUND (+, cancelled booking). */
+  type: 'CREDIT_ADMIN' | 'DEBIT_PAYMENT' | 'CREDIT_GIFT_CARD' | 'CREDIT_REFUND';
   /** SAR, signed. */
   amount: number;
   paymentId: string | null;

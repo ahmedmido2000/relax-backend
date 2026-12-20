@@ -545,7 +545,7 @@ await check('request validation (app ValidationPipe): bad weekday/time/date, wea
   await bad({ nameAr: 'م', commissionRate: 12.345 }, dto.CreateStaffDto);
   await bad({ nameAr: '   ' }, dto.CreateStaffDto);
   await bad({ nameAr: 'م', role: 'ADMIN' }, dto.CreateStaffDto);
-  await bad({ currentPassword: 'x', newPassword: 'short1' }, ChangePasswordDto);
+  await bad({ currentPassword: 'x', newPassword: 'abc12' }, ChangePasswordDto); // under 6 (customers may use 6+; staff rule is checked in the service)
   await bad({ nameAr: 'عيد', startDate: '2026-12-01', endDate: '2026-12-01', recurringYearly: true }, CreateHolidayDto);
   await good({ nameAr: 'عيد', startDate: '2026-12-01', endDate: '2026-12-02', branchId: null }, CreateHolidayDto);
 });

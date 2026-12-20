@@ -48,7 +48,7 @@ export const TEMPLATE_EVENTS: readonly TemplateMeta[] = [
 export const TEMPLATE_KEYS = TEMPLATE_EVENTS.map((e) => e.key);
 
 /** Default reminder lead time (management decision 2026-12-17: one hour before the session). */
-export const DEFAULT_REMINDER_MINUTES = 60;
+export const DEFAULT_REMINDER_MINUTES = 120;
 export const MIN_REMINDER_MINUTES = 15;
 export const MAX_REMINDER_MINUTES = 48 * 60;
 
@@ -100,9 +100,9 @@ export const DEFAULT_TEMPLATES: Record<TemplateKey, TemplateText> = {
   },
   BOOKING_EXPIRED: {
     titleAr: 'تم إلغاء الحجز تلقائياً',
-    bodyAr: `تم إلغاء حجزك لأنه لم يُؤكَّد في الوقت المحدد: ${WHEN_AR}. تقدرين تحجزين موعداً جديداً في أي وقت.`,
+    bodyAr: `تم إلغاء حجزك لأنه لم يُؤكَّد في الوقت المحدد: ${WHEN_AR}.{fee_note} يمكنك حجز موعد جديد في أي وقت.`,
     titleEn: 'Booking cancelled automatically',
-    bodyEn: `Your booking was cancelled because it wasn't confirmed in time: ${WHEN_EN}. You can book a new time whenever you like.`,
+    bodyEn: `Your booking was cancelled because it wasn't confirmed in time: ${WHEN_EN}.{fee_note} You can book a new time whenever you like.`,
   },
   BOOKING_ON_THE_WAY: {
     titleAr: 'الأخصائية في الطريق إليكِ',

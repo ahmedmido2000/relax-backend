@@ -192,6 +192,13 @@ export class CustomerBookingDto {
   paymentStatus!: BookingPaymentStatus;
   @ApiProperty({ description: 'P5: sum of CONFIRMED payments (SAR)' }) paidAmount!: number;
   @ApiProperty({ description: 'Total payable minus confirmed payments (SAR, never negative)' }) remainingAmount!: number;
+  @ApiProperty({ type: Number, nullable: true, description: 'SAR returned to the wallet when it was cancelled' }) refundedAmount!: number | null;
+  @ApiProperty({
+    type: Object,
+    nullable: true,
+    description: 'If the customer cancelled right now: fee percent and SAR back to the wallet. Null when she can no longer cancel.',
+  })
+  cancelPreview!: { feePercent: number; refund: number } | null;
   @ApiProperty() createdAt!: string;
 }
 

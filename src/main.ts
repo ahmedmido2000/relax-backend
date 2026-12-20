@@ -2,6 +2,7 @@ import 'reflect-metadata';
 // Must run before app.module (which loads the CommonJS @nestjs/throttler); see common/esm-require-bridge.ts.
 import './common/esm-require-bridge.js';
 import { Logger } from '@nestjs/common';
+import { JobsService } from './jobs/jobs.service.js';
 import { NestFactory } from '@nestjs/core';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
@@ -60,6 +61,31 @@ async function bootstrap(): Promise<void> {
   const port = Number(process.env.PORT ?? 4000);
   await app.listen(port);
   Logger.log(`API on http://localhost:${port}/api/v1 (docs: /api/docs)`, 'Bootstrap');
+  startJobsTimer(app.get(JobsService));
+}
+
+/**
+ * On a long-running server (any VPS or container host) the scheduled jobs run in-process every JOBS_INTERVAL_MINUTES
+ * (default 10; 0 turns it off), so reminders and alerts go out on time without an external cron. Serverless hosts
+ * (Vercel) never get here: they call the cron route instead.
+ */
+function startJobsTimer(jobs: JobsService): void {
+  const minutes = Number(process.env.JOBS_INTERVAL_MINUTES ?? 10);
+  if (process.env.VERCEL || !Number.isFinite(minutes) || minutes <= 0) return;
+  let running = false;
+  const tick = async () => {
+    if (running) return;
+    running = true;
+    try {
+      await jobs.runAll();
+    } catch (err) {
+      Logger.error(`scheduled jobs failed: ${(err as Error).message}`, 'Jobs');
+    } finally {
+      running = false;
+    }
+  };
+  setInterval(() => void tick(), minutes * 60_000).unref();
+  Logger.log(`Scheduled jobs every ${minutes} min`, 'Jobs');
 }
 
 void bootstrap();

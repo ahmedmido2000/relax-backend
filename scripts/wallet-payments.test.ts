@@ -313,7 +313,7 @@ await check('loyalty earning excludes the points-paid share (proportional); wall
   assert.equal(walletOnly.db.tables.loyaltyTransaction!.find((r) => r.bookingId === 'bk-1')!.points, 326, 'wallet counts as non-points');
 });
 
-await check('unchanged: cash and bank transfer stay PENDING for review; bank needs a reference; cancellation keeps confirmed internal payments', async () => {
+await check('unchanged: cash and bank transfer stay PENDING for review; bank needs a reference; cancellation by the team refunds everything paid to the wallet', async () => {
   const w = world();
   const cash = await w.pay('bk-1', { method: 'CASH', amount: 100 });
   assert.deepEqual([cash.status, cash.reviewedAt], ['PENDING', null]);
@@ -326,8 +326,8 @@ await check('unchanged: cash and bank transfer stay PENDING for review; bank nee
   await c.wallet.credit(admin, 'cust-alice', 100, 'رصيد');
   const wp = await c.pay('bk-1', { method: 'WALLET', amount: 100 });
   await c.bookings.updateStatus(admin, 'bk-1', 'CANCELLED', 'إلغاء', NOW);
-  assert.equal(c.db.tables.payment!.find((p) => p.id === wp.id)!.status, 'CONFIRMED', 'no automatic refund');
-  assert.equal((await c.wallet.summary('cust-alice')).balance, 0);
+  assert.equal(c.db.tables.payment!.find((p) => p.id === wp.id)!.status, 'CONFIRMED', 'the payment itself stays on record');
+  assert.equal((await c.wallet.summary('cust-alice')).balance, 100, 'admin cancellation: 0% fee, the 100 SAR is back in the wallet');
 });
 
 console.log(`\n${passed} checks passed`);

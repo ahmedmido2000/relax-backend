@@ -556,16 +556,22 @@ model Booking {
   cancelledAt            DateTime?            @map("cancelled_at") @db.Timestamptz(3)
   cancelledByUserId      String?              @map("cancelled_by_user_id")
   cancellationReason     String?              @map("cancellation_reason")
-  /// Policy fee recorded at cancellation (0, 50 or 100). Charged by the payments slice, not here.
+  /// Policy fee at cancellation (0, 50 or 100). The rest of what was paid goes back to the wallet (refundedAmount).
   cancellationFeePercent Int?                 @map("cancellation_fee_percent")
   /// P5: sum of CONFIRMED payments and the derived payment status (separate from the booking status).
   paidAmount             Decimal              @default(0) @map("paid_amount") @db.Decimal(12, 2)
   paymentStatus          BookingPaymentStatus @default(UNPAID) @map("payment_status")
+  /// SAR returned to the wallet when the booking was cancelled (paid minus the fee). Null = nothing refunded.
+  refundedAmount         Decimal?             @map("refunded_amount") @db.Decimal(12, 2)
   /// Dashboard: channel the booking came from, and the admin who entered it (null = the customer herself).
   source                 BookingSource        @default(WEBSITE)
   createdByUserId        String?              @map("created_by_user_id")
   /// Jobs: set when the appointment reminder was sent (once per booking; cleared when the booking is moved).
   reminderSentAt         DateTime?            @map("reminder_sent_at") @db.Timestamptz(3)
+  /// Day-before reminder (about 24 h ahead), sent once; the near reminder above uses the dashboard lead time.
+  dayReminderSentAt      DateTime?            @map("day_reminder_sent_at") @db.Timestamptz(3)
+  /// Admins were told that this booking is still unconfirmed shortly before its start (sent once).
+  pendingAlertSentAt     DateTime?            @map("pending_alert_sent_at") @db.Timestamptz(3)
   createdAt              DateTime             @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt              DateTime             @updatedAt @map("updated_at") @db.Timestamptz(3)
 
@@ -576,6 +582,7 @@ model Booking {
   staff               Staff                @relation(fields: [staffId], references: [id], onDelete: Restrict)
   addons              BookingAddon[]
   payments            Payment[]
+  refund              WalletTransaction?
   couponRedemption    CouponRedemption?
   loyaltyTransactions LoyaltyTransaction[]
   review              Review?
@@ -802,6 +809,8 @@ enum WalletTransactionType {
   DEBIT_PAYMENT
   /// F7: full value of a redeemed gift card (linked to the card).
   CREDIT_GIFT_CARD
+  /// Refund of a cancelled booking: what was paid minus the cancellation fee (linked to the booking, once).
+  CREDIT_REFUND
 }
 
 /// F6: wallet ledger. The balance is the sum of a customer's rows (never a stored counter).
@@ -824,6 +833,9 @@ model WalletTransaction {
   /// F7 CREDIT_GIFT_CARD: the redeemed card; at most one wallet credit per card (database-enforced).
   giftCardId String?   @unique @map("gift_card_id")
   giftCard   GiftCard? @relation(fields: [giftCardId], references: [id], onDelete: Restrict)
+  /// CREDIT_REFUND rows only: the cancelled booking (unique, so a booking is refunded at most once).
+  bookingId  String?   @unique @map("booking_id")
+  booking    Booking?  @relation(fields: [bookingId], references: [id], onDelete: Restrict)
 
   @@index([customerId, createdAt])
   @@map("wallet_transactions")

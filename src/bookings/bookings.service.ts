@@ -12,6 +12,7 @@ import { AvailabilityService } from '../availability/availability.service.js';
 import { AppException } from '../common/app.exception.js';
 import { ErrorCode } from '../common/error-codes.js';
 import { moneyFromApi, moneyToApi } from '../common/money.js';
+import { refundAmount, refundCancelledBooking } from './refund.js';
 import { Prisma, type Booking, type BookingAddon } from '../generated/prisma/client.js';
 import type { BookingSource, BookingStatus } from '../generated/prisma/enums.js';
 import { normalizeSaudiMobile } from '../account/dto/account.dto.js';
@@ -387,6 +388,7 @@ export class BookingsService {
     const booking = await this.findOwned(customer.id, id);
     const fee = customerCancellationFeePercent(booking.startsAt, now);
     if (!canCustomerCancel(booking.status) || fee === null) throw new AppException(ErrorCode.BOOKING_CANNOT_CANCEL, HttpStatus.CONFLICT);
+    let refunded = new Prisma.Decimal(0);
     await this.prisma.$transaction(async (tx) => {
       const changed = await tx.booking.updateMany({
         where: { id, customerId: customer.id, status: booking.status },
@@ -395,6 +397,7 @@ export class BookingsService {
       if (changed.count !== 1) throw new AppException(ErrorCode.BOOKING_CANNOT_CANCEL, HttpStatus.CONFLICT);
       await this.rejectPendingPayments(tx, customer.id, id, now);
       const couponReleased = await releaseCouponRedemption(tx, id, now);
+      refunded = await refundCancelledBooking(tx, this.audit, id, fee, customer.id);
       await this.audit.record(tx, {
         actorUserId: customer.id,
         action: 'BOOKING_CANCELLED_BY_CUSTOMER',
@@ -403,10 +406,10 @@ export class BookingsService {
         before: { status: booking.status },
         after: { status: 'CANCELLED', cancellationFeePercent: fee, ...(couponReleased ? { couponReleased } : {}) },
       });
-      await this.notifier?.record(tx, { ...bookingEvent('BOOKING_CANCELLED', booking), feePercent: fee });
+      await this.notifier?.record(tx, { ...bookingEvent('BOOKING_CANCELLED', booking), feePercent: fee, refunded: moneyToApi(refunded) });
       await this.notifyStaff(tx, booking.staffId, 'CANCELLED', booking);
     });
-    await this.notifier?.email({ ...bookingEvent('BOOKING_CANCELLED', booking), feePercent: fee });
+    await this.notifier?.email({ ...bookingEvent('BOOKING_CANCELLED', booking), feePercent: fee, refunded: moneyToApi(refunded) });
     return this.getOwn(customer.id, id);
   }
 
@@ -451,7 +454,7 @@ export class BookingsService {
         if (taken.some((b) => minutesOverlap({ start, end }, { start: toMinutes(b.startTime), end: toMinutes(b.endTime) }))) continue;
         const changed = await tx.booking.updateMany({
           where: { id, customerId: customer.id, status: booking.status, startsAt: booking.startsAt },
-          data: { staffId, date: toDbDate(dto.date), startTime: dto.startTime, endTime, startsAt, endsAt, reminderSentAt: null },
+          data: { staffId, date: toDbDate(dto.date), startTime: dto.startTime, endTime, startsAt, endsAt, reminderSentAt: null, dayReminderSentAt: null, pendingAlertSentAt: null },
         });
         if (changed.count !== 1) throw new AppException(ErrorCode.BOOKING_CANNOT_RESCHEDULE, HttpStatus.CONFLICT);
         await this.audit.record(tx, {
@@ -593,7 +596,7 @@ export class BookingsService {
         if (taken.some((b) => minutesOverlap({ start, end }, { start: toMinutes(b.startTime), end: toMinutes(b.endTime) }))) continue;
         const changed = await tx.booking.updateMany({
           where: { id, status: booking.status, startsAt: booking.startsAt, staffId: booking.staffId },
-          data: { staffId, date: toDbDate(date), startTime, endTime: hhmm(end), startsAt, endsAt, reminderSentAt: null },
+          data: { staffId, date: toDbDate(date), startTime, endTime: hhmm(end), startsAt, endsAt, reminderSentAt: null, dayReminderSentAt: null, pendingAlertSentAt: null },
         });
         if (changed.count !== 1) throw new AppException(ErrorCode.BOOKING_INVALID_TRANSITION, HttpStatus.CONFLICT, { reason: 'CHANGED_CONCURRENTLY' });
         newStaffId = staffId;
@@ -648,6 +651,8 @@ export class BookingsService {
       if (changed.count !== 1) throw new AppException(ErrorCode.BOOKING_INVALID_TRANSITION, HttpStatus.CONFLICT, { reason: 'CHANGED_CONCURRENTLY' });
       if (to === 'CANCELLED') await this.rejectPendingPayments(tx, actor.id, id, now);
       const couponReleased = to === 'CANCELLED' && (await releaseCouponRedemption(tx, id, now));
+      // A cancellation by the team costs the customer nothing: everything paid goes back to her wallet.
+      const refunded = to === 'CANCELLED' ? await refundCancelledBooking(tx, this.audit, id, 0, actor.id) : null;
       // F5: points when the booking is now COMPLETED and already PAID (else the payment confirmation credits them).
       if (to === 'COMPLETED') await creditLoyaltyIfEarned(tx, this.audit, id, actor.id);
       // W2-F3: the staff commission, same rule (COMPLETED and PAID), same transaction.
@@ -661,7 +666,7 @@ export class BookingsService {
         after: { status: to, ...(couponReleased ? { couponReleased } : {}) },
       });
       const kind = CUSTOMER_EVENT_FOR_STATUS[to];
-      if (kind) await this.notifier?.record(tx, bookingEvent(kind, row));
+      if (kind) await this.notifier?.record(tx, refunded?.gt(0) ? { ...bookingEvent(kind, row), refunded: moneyToApi(refunded) } : bookingEvent(kind, row));
       if (to === 'CANCELLED') await this.notifyStaff(tx, row.staffId, 'CANCELLED', row);
       if (to === 'CONFIRMED') await this.notifyStaff(tx, row.staffId, 'CONFIRMED', row);
     });
@@ -686,6 +691,7 @@ export class BookingsService {
       if (changed.count !== 1) return false;
       await this.rejectPendingPayments(tx, null, id, now);
       const couponReleased = await releaseCouponRedemption(tx, id, now);
+      const refunded = await refundCancelledBooking(tx, this.audit, id, 0, null);
       await this.audit.record(tx, {
         actorUserId: null,
         action: 'BOOKING_EXPIRED',
@@ -694,7 +700,7 @@ export class BookingsService {
         before: { status: 'PENDING' },
         after: { status: 'CANCELLED', reason, ...(couponReleased ? { couponReleased } : {}) },
       });
-      await this.notifier?.record(tx, { ...bookingEvent('BOOKING_EXPIRED', row), reason });
+      await this.notifier?.record(tx, { ...bookingEvent('BOOKING_EXPIRED', row), reason, refunded: moneyToApi(refunded) });
       await this.notifyStaff(tx, row.staffId, 'CANCELLED', row);
       return true;
     });
@@ -966,8 +972,17 @@ function toCustomerDto(b: BookingRow): CustomerBookingDto {
     paymentStatus: b.paymentStatus,
     paidAmount: moneyToApi(b.paidAmount),
     remainingAmount: moneyToApi(Prisma.Decimal.max(b.totalPayable.minus(b.paidAmount), 0)),
+    refundedAmount: b.refundedAmount ? moneyToApi(b.refundedAmount) : null,
+    cancelPreview: cancelPreview(b, new Date()),
     createdAt: b.createdAt.toISOString(),
   };
+}
+
+/** What cancelling now would cost and return, so the confirmation can say it before the customer commits. */
+function cancelPreview(b: BookingRow, now: Date): { feePercent: number; refund: number } | null {
+  const fee = customerCancellationFeePercent(b.startsAt, now);
+  if (!canCustomerCancel(b.status) || fee === null) return null;
+  return { feePercent: fee, refund: moneyToApi(refundAmount(b.paidAmount, fee)) };
 }
 
 function toAdminDto(b: BookingRow, customer: CustomerContactDto | null, staffName: string | null): AdminBookingDto {

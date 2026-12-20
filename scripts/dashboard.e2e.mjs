@@ -201,7 +201,7 @@ const runJobs = (auth) => fetch(API + '/internal/jobs/run', { headers: auth ? { 
 ok('jobs route without the secret -> 401', (await runJobs()).status === 401);
 ok('jobs route with a wrong secret -> 401', (await runJobs('Bearer wrong-secret-value-123')).status === 401);
 const jobId = forCust.data?.id;
-await db.query(`UPDATE bookings SET status='CONFIRMED', starts_at = now() + interval '3 hours', created_at = now() - interval '2 hours', reminder_sent_at = NULL WHERE id = $1`, [jobId]);
+await db.query(`UPDATE bookings SET status='CONFIRMED', starts_at = now() + interval '90 minutes', created_at = now() - interval '2 hours', reminder_sent_at = NULL WHERE id = $1`, [jobId]);
 const run1 = await runJobs(`Bearer ${process.env.CRON_SECRET}`);
 const run1Body = await run1.json().catch(() => null);
 const sentAt = (await db.query('SELECT reminder_sent_at FROM bookings WHERE id = $1', [jobId])).rows[0]?.reminder_sent_at;

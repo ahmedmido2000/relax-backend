@@ -320,7 +320,7 @@ await check('reset: expired token, weak password and verification token are reje
   const hash = u.passwordHash;
   await w.customers.requestPasswordReset('sara@example.com');
   const reset = lastToken(w);
-  await rejects(w.customers.resetPassword(reset, 'short1'), 'VALIDATION_FAILED', 400);
+  await rejects(w.customers.resetPassword(reset, 'abc12'), 'VALIDATION_FAILED', 400);
   assert.ok(tokens(w).find((t) => t.purpose === 'PASSWORD_RESET')!.usedAt == null, 'weak password does not burn the token');
   tokens(w).find((t) => t.purpose === 'PASSWORD_RESET')!.expiresAt = new Date(Date.now() - 1);
   await rejects(w.customers.resetPassword(reset, NEW_PASSWORD), 'AUTH_TOKEN_INVALID', 400);
@@ -352,7 +352,7 @@ await check('request validation: weak password, bad email, unknown fields and ma
   const body = (metatype: unknown) => ({ type: 'body' as const, metatype: metatype as never });
   const bad = (value: unknown, t: unknown) => assert.rejects(Promise.resolve().then(() => appValidationPipe.transform(value, body(t))));
   const good = (value: unknown, t: unknown) => appValidationPipe.transform(value, body(t));
-  await bad({ name: 'سارة', email: 'sara@example.com', password: 'weakpassword' }, RegisterCustomerDto);
+  await bad({ name: 'سارة', email: 'sara@example.com', password: 'abc12' }, RegisterCustomerDto);
   await bad({ name: 'سارة', email: 'not-an-email', password: PASSWORD }, RegisterCustomerDto);
   await bad({ name: 'سارة', email: 'sara@example.com', password: PASSWORD, role: 'ADMIN' }, RegisterCustomerDto);
   await bad({ name: ' ', email: 'sara@example.com', password: PASSWORD }, RegisterCustomerDto);
@@ -362,7 +362,7 @@ await check('request validation: weak password, bad email, unknown fields and ma
   await bad({ token: 'short' }, TokenDto);
   await bad({ token: `${'A'.repeat(42)}!` }, TokenDto);
   await good({ token: 'A'.repeat(43) }, TokenDto);
-  await bad({ token: 'A'.repeat(43), newPassword: 'nodigitshere' }, ResetPasswordDto);
+  await bad({ token: 'A'.repeat(43), newPassword: 'abc12' }, ResetPasswordDto);
 });
 
 await check('email normalization: invisible format characters (bidi marks, zero-width, BOM) are stripped on every email input', async () => {

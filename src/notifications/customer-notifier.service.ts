@@ -34,6 +34,8 @@ export interface CustomerEvent {
   amount?: number;
   /** Cancellation fee percent (cancellation by the customer) or rejection reason. */
   feePercent?: number | null;
+  /** SAR returned to the wallet on cancellation (paid minus the fee). */
+  refunded?: number | null;
   reason?: string | null;
 }
 
@@ -53,7 +55,7 @@ function varsAr(e: CustomerEvent): Record<string, string> {
   return {
     review_link: reviewLink(e.bookingId),
     service: e.serviceNameAr, date: e.date, time: e.startTime,
-    fee_note: e.feePercent ? ` رسوم الإلغاء ${e.feePercent}% حسب السياسة.` : '',
+    fee_note: (e.feePercent ? ` رسوم الإلغاء ${e.feePercent}% حسب السياسة.` : '') + (e.refunded ? ` تمت إعادة ${fmtAmount(e.refunded)} إلى محفظتك.` : ''),
     amount: fmtAmount(e.amount ?? 0),
     reason_note: e.reason ? ` السبب: ${e.reason}` : '',
   };
@@ -71,7 +73,7 @@ export function customerMessageEn(e: CustomerEvent, serviceName: string, o?: Tem
   const d = DEFAULT_TEMPLATES[e.kind];
   const v = {
     service: serviceName, date: e.date, time: e.startTime, review_link: reviewLink(e.bookingId),
-    fee_note: e.feePercent ? ` A ${e.feePercent}% cancellation fee applies under the policy.` : '',
+    fee_note: (e.feePercent ? ` A ${e.feePercent}% cancellation fee applies under the policy.` : '') + (e.refunded ? ` ${fmtAmountEn(e.refunded)} was returned to your wallet.` : ''),
     amount: fmtAmountEn(e.amount ?? 0),
     reason_note: e.reason ? ` Reason: ${e.reason}` : '',
   };

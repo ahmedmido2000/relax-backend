@@ -59,7 +59,7 @@ await check('an event turned on with custom text writes that text', async () => 
 
 await check('session completed: the message carries a direct link to rate the booking', () => {
   const m = customerMessage({ ...event, kind: 'BOOKING_COMPLETED', bookingId: 'bk-42' });
-  assert.match(m.bodyAr, /\/client\/bookings\?booking=bk-42/);
+  assert.match(m.bodyAr, /\/client\/bookings\?review=bk-42/); // the completion notice opens the rating prompt
 });
 
 await check('every dashboard event has built-in Arabic and English text', () => {
