@@ -10,7 +10,7 @@ export const DEV_OUTBOX_CAPACITY = 50;
 export const isDevelopmentEnv = (nodeEnv: string | undefined): boolean => nodeEnv === 'development';
 
 export interface DevOutboxAccountMessage {
-  kind: AccountEmailKind;
+  kind: AccountEmailKind | 'LOGIN_CODE';
   to: string;
   token: string;
   expiresAt: string;
@@ -47,8 +47,15 @@ export class DevOutboxMailProvider implements MailProvider {
     this.logger.log(`Dev outbox captured a ${message.kind} notification email (not delivered).`);
   }
 
+  /** Sign-in code for an email or a mobile (+9665…): kept like an account email so the local E2E can read it. */
+  captureCode(to: string, code: string, expiresAt: Date): void {
+    this.messages.push({ kind: 'LOGIN_CODE', to: to.toLowerCase(), token: code, expiresAt: expiresAt.toISOString(), createdAt: new Date().toISOString() });
+    if (this.messages.length > DEV_OUTBOX_CAPACITY) this.messages.splice(0, this.messages.length - DEV_OUTBOX_CAPACITY);
+    this.logger.log('Dev outbox captured a LOGIN_CODE (not delivered).');
+  }
+
   /** Newest captured account email for this address (and kind), or null. */
-  latest(to: string, kind?: AccountEmailKind): DevOutboxAccountMessage | null {
+  latest(to: string, kind?: AccountEmailKind | 'LOGIN_CODE'): DevOutboxAccountMessage | null {
     const address = to.trim().toLowerCase();
     for (let i = this.messages.length - 1; i >= 0; i--) {
       const m = this.messages[i]!;

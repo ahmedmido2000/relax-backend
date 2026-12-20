@@ -44,18 +44,26 @@ export class AccountService {
       const taken = await this.prisma.user.count({ where: { phone, id: { not: userId } } });
       if (taken) throw new AppException(ErrorCode.PHONE_TAKEN, HttpStatus.CONFLICT);
     }
+    const current = await this.prisma.user.findUniqueOrThrow({ where: { id: userId }, select: { email: true, phone: true, emailVerifiedAt: true } });
+    // An email can be added to an account that has none (mobile sign-up); changing an existing one is not offered here.
+    const email = dto.email && !current.email ? dto.email.toLowerCase() : undefined;
+    if (email && (await this.prisma.user.count({ where: { email } }))) throw new AppException(ErrorCode.EMAIL_TAKEN, HttpStatus.CONFLICT);
+    // A new mobile is not verified yet, unless the account would then have nothing verified (it signed in by mobile).
+    const phoneVerifiedReset = phone !== undefined && phone !== current.phone && current.emailVerifiedAt ? { phoneVerifiedAt: null } : {};
     try {
       const user = await this.prisma.$transaction(async (tx) => {
-        const updated = await tx.user.update({ where: { id: userId }, data: { name: dto.name, phone } });
+        const updated = await tx.user.update({ where: { id: userId }, data: { name: dto.name, phone, ...(email ? { email } : {}), ...phoneVerifiedReset } });
         await this.audit.record(tx, {
           actorUserId: userId, action: 'CUSTOMER_PROFILE_UPDATED', entityType: 'USER', entityId: userId,
-          after: { nameChanged: dto.name !== undefined, phoneChanged: dto.phone !== undefined },
+          after: { nameChanged: dto.name !== undefined, phoneChanged: dto.phone !== undefined, emailAdded: Boolean(email) },
         });
         return updated;
       });
       return toAuthUser(user);
     } catch (err) {
-      if ((err as { code?: string }).code === 'P2002') throw new AppException(ErrorCode.PHONE_TAKEN, HttpStatus.CONFLICT);
+      if ((err as { code?: string; meta?: { target?: unknown } }).code === 'P2002') {
+        throw new AppException(String((err as { meta?: { target?: unknown } }).meta?.target ?? '').includes('email') ? ErrorCode.EMAIL_TAKEN : ErrorCode.PHONE_TAKEN, HttpStatus.CONFLICT);
+      }
       throw err;
     }
   }

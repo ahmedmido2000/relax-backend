@@ -1,5 +1,9 @@
 import { ApiProperty } from '@nestjs/swagger';
-import { IsEmail, IsString, Matches, MaxLength, MinLength } from 'class-validator';
+import { IsEmail, IsIn, IsString, Matches, MaxLength, MinLength } from 'class-validator';
+import { SAUDI_MOBILE } from '../../account/dto/account.dto.js';
+
+/** A Saudi mobile or an email (which one must match `channel`: checked in LoginCodeService). */
+const LOGIN_ADDRESS = new RegExp(`${SAUDI_MOBILE.source}|^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$`);
 import { ASCII_EMAIL, NormalizeEmail, Trim } from '../../common/validation.js';
 import { CUSTOMER_PASSWORD_MIN_LENGTH, PASSWORD_MAX_LENGTH } from '../password-policy.js';
 
@@ -55,4 +59,18 @@ export class ResetPasswordDto extends TokenDto {
 /** Same body for every outcome, so responses never reveal whether an account exists. */
 export class AcceptedResponseDto {
   @ApiProperty({ example: true }) accepted!: true;
+}
+
+/** POST /auth/code/request: where to send a sign-in code. */
+export class RequestLoginCodeDto {
+  @ApiProperty({ enum: ['EMAIL', 'PHONE'] }) @IsIn(['EMAIL', 'PHONE']) channel!: 'EMAIL' | 'PHONE';
+  @ApiProperty({ example: '0551234567', description: 'An email, or a Saudi mobile' })
+  @IsString() @MaxLength(254)
+  @Matches(LOGIN_ADDRESS)
+  value!: string;
+}
+
+/** POST /auth/code/verify: the 4-digit code that was sent. */
+export class VerifyLoginCodeDto extends RequestLoginCodeDto {
+  @ApiProperty({ example: '1234' }) @Matches(/^\d{4}$/) code!: string;
 }

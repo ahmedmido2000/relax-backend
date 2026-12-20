@@ -12,6 +12,8 @@ export class AuthUserDto {
   mustChangePassword!: boolean;
   @ApiProperty({ description: 'P2: true once the email address was verified (required for CLIENT accounts)' })
   emailVerified!: boolean;
+  @ApiProperty({ description: 'True once the mobile was verified with a sign-in code' })
+  phoneVerified!: boolean;
 }
 
 /** What the browser receives: the token itself travels only in the httpOnly session cookie. */

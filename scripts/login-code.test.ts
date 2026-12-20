@@ -1,0 +1,122 @@
+/**
+ * Passwordless customer sign-in (code by phone or email): address rules, one-time 4-digit codes, attempts and expiry,
+ * first sign-in creates the customer, dashboard accounts never get a code. In-memory fakes, no database or network.
+ *   npx tsx scripts/login-code.test.ts
+ */
+import assert from 'node:assert/strict';
+import { LOGIN_CODE_MAX_ATTEMPTS, LOGIN_CODE_MAX_PER_WINDOW, LoginCodeService, loginTarget } from '../src/auth/login-code.service.js';
+import { DevOutboxMailProvider } from '../src/mail/dev-outbox.provider.js';
+
+let passed = 0;
+const t = async (name: string, fn: () => unknown) => { await fn(); passed++; console.log(`  ok   ${name}`); };
+const code = (e: unknown) => (e as { getResponse?: () => { error?: { code?: string } } }).getResponse?.().error?.code ?? (e as { code?: string }).code;
+
+type Row = Record<string, any>;
+function fakePrisma() {
+  const users: Row[] = [];
+  const codes: Row[] = [];
+  let id = 0;
+  const match = (r: Row, where: Row) => Object.entries(where).every(([k, v]) => {
+    if (v && typeof v === 'object' && !(v instanceof Date)) {
+      if ('gt' in v) return r[k] > v.gt;
+      if ('increment' in v) return true;
+    }
+    return r[k] === v;
+  });
+  const db: any = {
+    users, codes,
+    user: {
+      findFirst: async ({ where }: Row) => users.find((u) => match(u, where)) ?? null,
+      create: async ({ data }: Row) => { const u = { id: `u${++id}`, tokenVersion: 0, mustChangePassword: false, emailVerifiedAt: null, phoneVerifiedAt: null, email: null, phone: null, ...data }; users.push(u); return u; },
+      update: async ({ where, data }: Row) => { const u = users.find((x) => x.id === where.id)!; Object.assign(u, data); return u; },
+    },
+    loginCode: {
+      count: async ({ where }: Row) => codes.filter((c) => match(c, where)).length,
+      create: async ({ data }: Row) => { const c = { id: `c${++id}`, attempts: 0, usedAt: null, createdAt: new Date(Date.now() + id), ...data }; codes.push(c); return c; },
+      findFirst: async ({ where }: Row) => [...codes].filter((c) => match(c, where)).sort((a, b) => b.createdAt - a.createdAt)[0] ?? null,
+      update: async ({ where, data }: Row) => { const c = codes.find((x) => x.id === where.id)!; if (data.attempts?.increment) c.attempts += data.attempts.increment; return c; },
+      updateMany: async ({ where, data }: Row) => { const c = codes.find((x) => x.id === where.id && x.usedAt === null); if (!c) return { count: 0 }; Object.assign(c, data); return { count: 1 }; },
+    },
+  };
+  db.$transaction = async (fn: (tx: unknown) => unknown) => fn(db);
+  return db;
+}
+
+function setup() {
+  const prisma = fakePrisma();
+  const mail = new DevOutboxMailProvider();
+  const config = { getOrThrow: () => 'test-secret-test-secret-test-secret' } as any;
+  const auth = { sessionFor: async (u: Row) => ({ accessToken: 'tok', expiresIn: '12h', user: { id: u.id, name: u.name, email: u.email, phone: u.phone, role: u.role } }) } as any;
+  const audit = { record: async () => undefined } as any;
+  const svc = new LoginCodeService(prisma, config, auth, audit, mail);
+  const lastCode = (to: string) => mail.latest(to, 'LOGIN_CODE')!.token;
+  return { prisma, svc, lastCode };
+}
+
+await t('addresses: Saudi mobiles normalize to +9665…, emails lower-case; a mismatch with the channel is refused', () => {
+  assert.equal(loginTarget('PHONE', '0551234567'), '+966551234567');
+  assert.equal(loginTarget('PHONE', '+966551234567'), '+966551234567');
+  assert.equal(loginTarget('EMAIL', ' Noura@Example.TEST '), 'noura@example.test');
+  assert.throws(() => loginTarget('PHONE', '12345'));
+  assert.throws(() => loginTarget('PHONE', 'a@b.co'));
+  assert.throws(() => loginTarget('EMAIL', '0551234567'));
+});
+
+await t('first phone sign-in creates a CLIENT with the mobile verified; the code works once', async () => {
+  const { prisma, svc, lastCode } = setup();
+  await svc.request('PHONE', '0551234567');
+  const c = lastCode('+966551234567');
+  assert.match(c, /^\d{4}$/);
+  assert.notEqual(prisma.codes[0].codeHash, c, 'only a hash is stored');
+  const res = await svc.verify('PHONE', '0551234567', c);
+  assert.equal(res.isNew, true);
+  const u = prisma.users[0];
+  assert.equal(u.role, 'CLIENT');
+  assert.equal(u.phone, '+966551234567');
+  assert.ok(u.phoneVerifiedAt);
+  await assert.rejects(svc.verify('PHONE', '0551234567', c), (e) => code(e) === 'AUTH_CODE_INVALID');
+});
+
+await t('email sign-in of an existing customer signs her in (not new) and marks the email verified', async () => {
+  const { prisma, svc, lastCode } = setup();
+  await prisma.user.create({ data: { name: 'نورة', email: 'noura@example.test', role: 'CLIENT', active: true } });
+  await svc.request('EMAIL', 'Noura@example.test');
+  const res = await svc.verify('EMAIL', 'noura@example.test', lastCode('noura@example.test'));
+  assert.equal(res.isNew, false);
+  assert.equal(prisma.users.length, 1);
+  assert.ok(prisma.users[0].emailVerifiedAt);
+});
+
+await t(`a wrong code counts an attempt; after ${LOGIN_CODE_MAX_ATTEMPTS} even the right one is refused`, async () => {
+  const { svc, lastCode } = setup();
+  await svc.request('PHONE', '0551234567');
+  const right = lastCode('+966551234567');
+  const wrong = right === '0000' ? '1111' : '0000';
+  for (let i = 0; i < LOGIN_CODE_MAX_ATTEMPTS; i++) {
+    await assert.rejects(svc.verify('PHONE', '0551234567', wrong), (e) => code(e) === 'AUTH_CODE_INVALID');
+  }
+  await assert.rejects(svc.verify('PHONE', '0551234567', right), (e) => code(e) === 'AUTH_CODE_INVALID');
+});
+
+await t('an expired code is refused; only the newest code counts', async () => {
+  const { svc, lastCode, prisma } = setup();
+  await svc.request('PHONE', '0551234567');
+  const first = lastCode('+966551234567');
+  prisma.codes[0].createdAt = new Date(Date.now() - 1000);
+  await svc.request('PHONE', '0551234567');
+  const second = lastCode('+966551234567');
+  if (first !== second) await assert.rejects(svc.verify('PHONE', '0551234567', first), (e) => code(e) === 'AUTH_CODE_INVALID');
+  const later = new Date(Date.now() + 6 * 60_000);
+  await assert.rejects(svc.verify('PHONE', '0551234567', second, 'ar', later), (e) => code(e) === 'AUTH_CODE_INVALID');
+});
+
+await t('dashboard accounts never get a code; too many requests for one address are limited', async () => {
+  const { prisma, svc } = setup();
+  await prisma.user.create({ data: { name: 'Admin', email: 'admin@example.test', role: 'ADMIN', active: true } });
+  await svc.request('EMAIL', 'admin@example.test');
+  assert.equal(prisma.codes.length, 0, 'same answer, nothing created');
+  for (let i = 0; i < LOGIN_CODE_MAX_PER_WINDOW; i++) await svc.request('PHONE', '0551234567');
+  await assert.rejects(svc.request('PHONE', '0551234567'), (e) => code(e) === 'RATE_LIMITED');
+});
+
+console.log(`\n${passed} passed`);

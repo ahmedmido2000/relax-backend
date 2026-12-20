@@ -36,6 +36,8 @@ model User {
   tokenVersion       Int       @default(0) @map("token_version")
   /// P2: when a CLIENT proved ownership of their email (verification link). Null = unverified; admin/staff are unaffected.
   emailVerifiedAt    DateTime? @map("email_verified_at") @db.Timestamptz(3)
+  /// When a CLIENT proved ownership of their mobile with a sign-in code. Either this or emailVerifiedAt lets them in.
+  phoneVerifiedAt    DateTime? @map("phone_verified_at") @db.Timestamptz(3)
   lastLoginAt        DateTime? @map("last_login_at") @db.Timestamptz(3)
   /// Language for the customer's emails and notifications ("ar" | "en"), taken from the site language at sign-up and sign-in.
   locale             String    @default("ar") @db.VarChar(2)
@@ -76,6 +78,24 @@ enum AuthTokenPurpose {
 
 /// P2: single-use, expiring tokens for email verification and password reset. Only a SHA-256 hash of the token is
 /// stored; the raw token exists only in the email sent to the user. Consumed by setting usedAt (never deleted).
+/// One-time 4-digit sign-in code sent to an email or a Saudi mobile (passwordless customer sign-in).
+/// Only a hash is stored; a code is good for 5 minutes and 5 wrong attempts.
+model LoginCode {
+  id        String    @id @default(cuid())
+  /// "EMAIL" | "PHONE"
+  channel   String    @db.VarChar(5)
+  /// Lower-cased email, or +9665XXXXXXXX.
+  target    String    @db.VarChar(254)
+  codeHash  String    @map("code_hash")
+  attempts  Int       @default(0)
+  expiresAt DateTime  @map("expires_at") @db.Timestamptz(3)
+  usedAt    DateTime? @map("used_at") @db.Timestamptz(3)
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([target, createdAt])
+  @@map("login_codes")
+}
+
 model AuthToken {
   id        String           @id @default(cuid())
   userId    String           @map("user_id")
@@ -550,6 +570,10 @@ model Booking {
   /// Full P1 engine breakdown (auditable). No personal data.
   pricingBreakdown       Json                 @map("pricing_breakdown")
   customerNotes          String?              @map("customer_notes")
+  /// Checkout: how the customer said she will pay ("CASH" on arrival, "BANK_TRANSFER"); payments are still recorded separately.
+  preferredPaymentMethod String?              @map("preferred_payment_method") @db.VarChar(20)
+  /// Checkout: the booking is a gift. { recipientName, recipientPhone, recipientEmail?, fromName?, message? }
+  gift                   Json?
   /// Site: the saved address chosen at booking (may be deleted later) and a copy of it as it was then.
   addressId              String?              @map("address_id")
   addressSnapshot        Json?                @map("address_snapshot")

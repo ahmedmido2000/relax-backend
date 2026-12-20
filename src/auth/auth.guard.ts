@@ -17,10 +17,11 @@ export interface GuardAccount {
   mustChangePassword: boolean;
   tokenVersion: number;
   emailVerifiedAt: Date | null;
+  phoneVerifiedAt: Date | null;
 }
 
 /** P2: a CLIENT account counts only once its email is verified (admin/staff are not affected). */
-const isUnverifiedCustomer = (account: GuardAccount): boolean => account.role === 'CLIENT' && !account.emailVerifiedAt;
+const isUnverifiedCustomer = (account: GuardAccount): boolean => account.role === 'CLIENT' && !account.emailVerifiedAt && !account.phoneVerifiedAt;
 
 /** A token is valid for the account only if the account is live, the role matches and the session version matches. */
 export function isLiveSession(account: GuardAccount | null, payload: JwtPayload): account is GuardAccount {
@@ -45,7 +46,7 @@ export class AuthGuard implements CanActivate {
   private loadAccount(userId: string): Promise<GuardAccount | null> {
     return this.prisma.user.findUnique({
       where: { id: userId },
-      select: { role: true, active: true, mustChangePassword: true, tokenVersion: true, emailVerifiedAt: true },
+      select: { role: true, active: true, mustChangePassword: true, tokenVersion: true, emailVerifiedAt: true, phoneVerifiedAt: true },
     });
   }
 

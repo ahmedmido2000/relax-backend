@@ -40,7 +40,8 @@ export const throttlerOptions: ThrottlerModuleOptions = {
       limit: 5,
       skipIf: (ctx) => !isLoginRoute(ctx),
       getTracker: (req: Record<string, any>) => {
-        const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+        const raw = typeof req.body?.email === 'string' ? req.body.email : typeof req.body?.value === 'string' ? req.body.value : '';
+        const email = raw.trim().toLowerCase();
         return `${req.ip}|${email}`;
       },
     },

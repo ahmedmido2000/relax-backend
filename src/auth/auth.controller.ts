@@ -3,7 +3,7 @@ import { LANG_HEADER } from '../common/locale.interceptor.js';
 import { localeFromHeader } from '../common/locale.js';
 import { JwtService } from '@nestjs/jwt';
 import type { Response } from 'express';
-import { ApiConflictResponse, ApiForbiddenResponse, ApiOkResponse, ApiTags, ApiUnauthorizedResponse } from '@nestjs/swagger';
+import { ApiAcceptedResponse, ApiBadRequestResponse, ApiConflictResponse, ApiForbiddenResponse, ApiOkResponse, ApiTags, ApiUnauthorizedResponse } from '@nestjs/swagger';
 import { LoginRateLimit } from '../common/rate-limit.js';
 import { ApiAuthErrors, ApiRateLimitError, ApiValidationError, ErrorResponseDto } from '../common/swagger.js';
 import { AllowPendingPasswordChange, CurrentUser, Public, type AuthUser } from './auth.decorators.js';
@@ -12,6 +12,8 @@ import { AuthUserDto, LoginResponseDto, LogoutResponseDto, SessionResponseDto } 
 import { clearSessionCookie, setSessionCookie } from './session-cookie.js';
 import { ChangePasswordDto } from './dto/change-password.dto.js';
 import { LoginDto } from './dto/login.dto.js';
+import { RequestLoginCodeDto, VerifyLoginCodeDto } from './dto/customer-auth.dto.js';
+import { LoginCodeService } from './login-code.service.js';
 import { UpdateOwnProfileDto } from './dto/update-own-profile.dto.js';
 
 @ApiTags('auth')
@@ -20,6 +22,7 @@ export class AuthController {
   constructor(
     private readonly auth: AuthService,
     private readonly jwt: JwtService,
+    private readonly codes: LoginCodeService,
   ) {}
 
   /** Puts the token in the httpOnly cookie (expiring with the token) and returns only the account. */
@@ -41,6 +44,33 @@ export class AuthController {
   @ApiRateLimitError()
   async login(@Body() dto: LoginDto, @Res({ passthrough: true }) res: Response, @Headers(LANG_HEADER) lang?: string): Promise<SessionResponseDto> {
     return this.toSession(res, await this.auth.login(dto.email, dto.password, localeFromHeader(lang)));
+  }
+
+  /** Sends a 4-digit sign-in code to an email or a Saudi mobile. Always 202, whatever the account state. */
+  @Public()
+  @LoginRateLimit()
+  @Post('code/request')
+  @HttpCode(202)
+  @ApiAcceptedResponse({ schema: { example: { accepted: true } } })
+  @ApiValidationError()
+  @ApiRateLimitError()
+  async requestCode(@Body() dto: RequestLoginCodeDto, @Headers(LANG_HEADER) lang?: string): Promise<{ accepted: true }> {
+    await this.codes.request(dto.channel, dto.value, localeFromHeader(lang));
+    return { accepted: true };
+  }
+
+  /** Checks the code and signs in (a first sign-in creates the customer account; `isNew` tells the site to ask for a name). */
+  @Public()
+  @LoginRateLimit()
+  @Post('code/verify')
+  @HttpCode(200)
+  @ApiOkResponse({ type: SessionResponseDto })
+  @ApiValidationError()
+  @ApiBadRequestResponse({ type: ErrorResponseDto, description: 'AUTH_CODE_INVALID' })
+  @ApiRateLimitError()
+  async verifyCode(@Body() dto: VerifyLoginCodeDto, @Res({ passthrough: true }) res: Response, @Headers(LANG_HEADER) lang?: string): Promise<SessionResponseDto & { isNew: boolean }> {
+    const { isNew, ...session } = await this.codes.verify(dto.channel, dto.value, dto.code, localeFromHeader(lang));
+    return { ...this.toSession(res, session), isNew };
   }
 
   /** Clears the session cookie. Public, so an expired session can still sign out cleanly. */

@@ -8,6 +8,15 @@ import { Trim } from '../../common/validation.js';
 import { COUPON_CODE } from '../../coupons/dto/coupon.dto.js';
 import { BookingPaymentStatus, BookingSource, BookingStatus } from '../../generated/prisma/enums.js';
 
+/** Checkout: the booking is a gift for someone else (the visit is still at the address chosen). */
+export class BookingGiftDto {
+  @ApiProperty({ example: 'سارة' }) @Trim() @IsString() @MinLength(2) @MaxLength(100) recipientName!: string;
+  @ApiProperty({ example: '0551234567' }) @Trim() @Matches(SAUDI_MOBILE) recipientPhone!: string;
+  @ApiPropertyOptional() @IsOptional() @Trim() @IsString() @MaxLength(254) @Matches(/^[^\s@]+@[^\s@]+\.[^\s@]+$/) recipientEmail?: string;
+  @ApiPropertyOptional({ description: 'Name shown on the gift' }) @IsOptional() @Trim() @IsString() @MaxLength(100) fromName?: string;
+  @ApiPropertyOptional({ maxLength: 500 }) @IsOptional() @Trim() @IsString() @MaxLength(500) message?: string;
+}
+
 /** Slice 3: new local date and start time (a start offered by GET /availability/slots). */
 export class RescheduleBookingDto {
   @ApiProperty({ example: '2026-12-02' }) @Matches(/^\d{4}-\d{2}-\d{2}$/) date!: string;
@@ -45,6 +54,9 @@ export class CreateBookingDto {
   @IsString()
   @Matches(COUPON_CODE)
   couponCode?: string;
+  /** Checkout: how she will pay. Stored for the team; payments themselves are recorded as before. */
+  @ApiPropertyOptional({ enum: ['CASH', 'BANK_TRANSFER'] }) @IsOptional() @IsIn(['CASH', 'BANK_TRANSFER']) paymentMethod?: 'CASH' | 'BANK_TRANSFER';
+  @ApiPropertyOptional({ type: BookingGiftDto }) @IsOptional() @ValidateNested() @Type(() => BookingGiftDto) gift?: BookingGiftDto;
 }
 
 export class CancelBookingDto {
@@ -185,6 +197,8 @@ export class CustomerBookingDto {
   @ApiProperty({ type: [BookingAddonDto] }) addons!: BookingAddonDto[];
   @ApiProperty({ type: BookingPricingDto }) pricing!: BookingPricingDto;
   @ApiProperty({ type: String, nullable: true }) customerNotes!: string | null;
+  @ApiProperty({ type: String, nullable: true, enum: ['CASH', 'BANK_TRANSFER'] }) preferredPaymentMethod!: string | null;
+  @ApiPropertyOptional({ type: BookingGiftDto, nullable: true }) gift!: BookingGiftDto | null;
   @ApiPropertyOptional({ type: Object, nullable: true, description: 'Site: copy of the saved address chosen at booking (AddressDto shape)' }) address!: Record<string, unknown> | null;
   @ApiProperty({ type: String, nullable: true }) cancelledAt!: string | null;
   @ApiProperty({ type: Number, nullable: true }) cancellationFeePercent!: number | null;

@@ -35,7 +35,7 @@ export class DevOutboxController {
     if (!devOutboxAllowed(this.mail, this.config.get<string>('NODE_ENV'), req.socket?.remoteAddress)) {
       throw new AppException(ErrorCode.NOT_FOUND, HttpStatus.NOT_FOUND);
     }
-    const wantedKind = kind === 'EMAIL_VERIFICATION' || kind === 'PASSWORD_RESET' ? kind : undefined;
+    const wantedKind = kind === 'EMAIL_VERIFICATION' || kind === 'PASSWORD_RESET' || kind === 'LOGIN_CODE' ? kind : undefined;
     const message = typeof to === 'string' && to ? (this.mail as DevOutboxMailProvider).latest(to, wantedKind) : null;
     if (!message) throw new AppException(ErrorCode.NOT_FOUND, HttpStatus.NOT_FOUND);
     return message;

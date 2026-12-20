@@ -8,6 +8,7 @@ import { AuthGuard } from './auth.guard.js';
 import { AuthService } from './auth.service.js';
 import { CustomerAuthController } from './customer-auth.controller.js';
 import { CustomerAuthService } from './customer-auth.service.js';
+import { LoginCodeService } from './login-code.service.js';
 import { MailModule } from '../mail/mail.module.js';
 
 @Module({
@@ -25,6 +26,6 @@ import { MailModule } from '../mail/mail.module.js';
   ],
   controllers: [AuthController, CustomerAuthController],
   // Global guards run in this order: AuthGuard (token, live account, @Roles) then PermissionGuard (W2-F4 admin roles).
-  providers: [AuthService, CustomerAuthService, { provide: APP_GUARD, useClass: AuthGuard }, { provide: APP_GUARD, useClass: PermissionGuard }],
+  providers: [AuthService, CustomerAuthService, LoginCodeService, { provide: APP_GUARD, useClass: AuthGuard }, { provide: APP_GUARD, useClass: PermissionGuard }],
 })
 export class AuthModule {}

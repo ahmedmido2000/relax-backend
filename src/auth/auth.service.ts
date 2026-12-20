@@ -44,6 +44,11 @@ export class AuthService {
     return this.issueSession(user);
   }
 
+  /** A session for an account another sign-in path already proved (sign-in codes). */
+  sessionFor(user: User): Promise<LoginResponseDto> {
+    return this.issueSession(user);
+  }
+
   /** Signs a token carrying the account's current session version (`tv`); every token-issuing path uses this. */
   private async issueSession(user: User): Promise<LoginResponseDto> {
     const claims: JwtPayload = { sub: user.id, role: user.role, tv: user.tokenVersion };
@@ -143,5 +148,6 @@ export function toAuthUser(user: User): AuthUserDto {
     role: user.role,
     mustChangePassword: user.mustChangePassword,
     emailVerified: Boolean(user.emailVerifiedAt),
+    phoneVerified: Boolean(user.phoneVerifiedAt),
   };
 }

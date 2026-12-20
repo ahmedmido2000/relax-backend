@@ -42,6 +42,7 @@ import type {
   CustomerBookingDto,
   CustomerContactDto,
   StaffBookingDto,
+  BookingGiftDto,
 } from './dto/booking.dto.js';
 
 /** Default VAT (backend AGENTS.md: settings.vatRate, default 0.15) until the settings table exists. */
@@ -327,6 +328,8 @@ export class BookingsService {
             totalPayable: moneyFromApi(p.totalPayable),
             pricingBreakdown: p as unknown as Prisma.InputJsonValue,
             customerNotes: dto.notes?.trim() || null,
+            preferredPaymentMethod: 'paymentMethod' in dto ? dto.paymentMethod ?? null : null,
+            gift: 'gift' in dto && dto.gift ? ({ ...dto.gift, recipientPhone: normalizeSaudiMobile(dto.gift.recipientPhone) } as unknown as Prisma.InputJsonValue) : undefined,
             addressId: address?.id ?? null,
             addressSnapshot: address ? (address.snapshot as unknown as Prisma.InputJsonValue) : undefined,
           },
@@ -966,6 +969,8 @@ function toCustomerDto(b: BookingRow): CustomerBookingDto {
       totalPayable: moneyToApi(b.totalPayable),
     },
     customerNotes: b.customerNotes,
+    preferredPaymentMethod: b.preferredPaymentMethod,
+    gift: (b.gift as unknown as BookingGiftDto | null) ?? null,
     address: (b.addressSnapshot as Record<string, unknown> | null) ?? null,
     cancelledAt: b.cancelledAt ? b.cancelledAt.toISOString() : null,
     cancellationFeePercent: b.cancellationFeePercent,

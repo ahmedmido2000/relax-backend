@@ -71,6 +71,8 @@ export const ErrorCode = {
   // P2: customer accounts
   AUTH_EMAIL_NOT_VERIFIED: 'AUTH_EMAIL_NOT_VERIFIED',
   AUTH_TOKEN_INVALID: 'AUTH_TOKEN_INVALID',
+  /** Sign-in code wrong, expired, used, or out of attempts. */
+  AUTH_CODE_INVALID: 'AUTH_CODE_INVALID',
   // P4: bookings
   BOOKING_NOT_FOUND: 'BOOKING_NOT_FOUND',
   BOOKING_SLOT_UNAVAILABLE: 'BOOKING_SLOT_UNAVAILABLE',

@@ -1,5 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsBoolean, IsIn, IsLatitude, IsLongitude, IsOptional, IsString, Matches, MaxLength, MinLength, ValidateIf } from 'class-validator';
+import { IsBoolean, IsEmail, IsIn, IsLatitude, IsLongitude, IsOptional, IsString, Matches, MaxLength, MinLength, ValidateIf } from 'class-validator';
 import { Trim } from '../../common/validation.js';
 
 /** Saudi mobile: 05XXXXXXXX, 5XXXXXXXX or +9665XXXXXXXX. Stored as +9665XXXXXXXX. */
@@ -15,6 +15,10 @@ export class UpdateProfileDto {
   @ApiPropertyOptional({ type: String, nullable: true, example: '0551234567', description: 'Saudi mobile; null removes it' })
   @IsOptional() @ValidateIf((_o, v) => v !== null) @Trim() @Matches(SAUDI_MOBILE)
   phone?: string | null;
+
+  @ApiPropertyOptional({ example: 'noura@example.com', description: 'Only for an account without an email (signed up by mobile); an existing email is not changed here' })
+  @IsOptional() @Trim() @IsEmail() @MaxLength(254)
+  email?: string;
 }
 
 /** DELETE /me: the current password confirms the deletion. */
