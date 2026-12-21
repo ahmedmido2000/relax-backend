@@ -557,6 +557,9 @@ model Booking {
   endsAt                 DateTime             @map("ends_at") @db.Timestamptz(3)
   durationMinutes        Int                  @map("duration_minutes")
   status                 BookingStatus        @default(PENDING)
+  /// Dashboard: the team's own stage (e.g. "on the way"). Shown next to the status, never changes it.
+  stageId                String?              @map("stage_id")
+  stage                  OrderStage?          @relation(fields: [stageId], references: [id], onDelete: SetNull)
   serviceNameAr          String               @map("service_name_ar")
   servicePrice           Decimal              @map("service_price") @db.Decimal(12, 2)
   discountableAmount     Decimal              @map("discountable_amount") @db.Decimal(12, 2)
@@ -1270,4 +1273,34 @@ model BookingSettings {
   updatedAt        DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   @@map("booking_settings")
+}
+
+/// Dashboard: the team's own order stages, in their order. A stage sits next to the booking status and never
+/// changes it. At most one is the start stage, given to every new booking.
+model OrderStage {
+  id        String   @id @default(cuid())
+  nameAr    String   @map("name_ar")
+  /// One of the dashboard's stage colours (a token name, not CSS).
+  color     String   @default("gray")
+  sortOrder Int      @default(0) @map("sort_order")
+  isStart   Boolean  @default(false) @map("is_start")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  bookings  Booking[]
+
+  @@map("order_stages")
+}
+
+/// Dashboard: each stage change of a booking (who, from, to, when).
+model BookingStageChange {
+  id          String   @id @default(cuid())
+  bookingId   String   @map("booking_id")
+  fromStageId String?  @map("from_stage_id")
+  fromNameAr  String?  @map("from_name_ar")
+  toStageId   String?  @map("to_stage_id")
+  toNameAr    String?  @map("to_name_ar")
+  actorUserId String   @map("actor_user_id")
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([bookingId, createdAt])
+  @@map("booking_stage_changes")
 }

@@ -122,6 +122,8 @@ export class AdminBookingQueryDto extends PageQueryDto {
   @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(100) customerId?: string;
   @ApiPropertyOptional({ enum: BookingSource }) @IsOptional() @IsEnum(BookingSource) source?: BookingSource;
   @ApiPropertyOptional({ enum: ['SERVICE', 'PACKAGE'] }) @IsOptional() @IsIn(['SERVICE', 'PACKAGE']) kind?: 'SERVICE' | 'PACKAGE';
+  /** Dashboard: a stage id, or "none" for bookings with no stage. */
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(100) stageId?: string;
   /** Customer name, phone or email (partial). */
   @ApiPropertyOptional() @IsOptional() @Trim() @IsString() @MaxLength(100) q?: string;
   /** session (default): by session time, earliest first. newest: most recently created first. */
@@ -241,6 +243,7 @@ export class AdminBookingDto extends CustomerBookingDto {
   @ApiProperty() staffId!: string;
   @ApiProperty({ type: String, nullable: true }) cancelledByUserId!: string | null;
   @ApiProperty({ type: String, nullable: true }) cancellationReason!: string | null;
+  @ApiProperty({ type: String, nullable: true, description: 'Dashboard order stage (GET /order-stages)' }) stageId!: string | null;
   @ApiProperty({ description: 'P1 engine breakdown' }) pricingBreakdown!: unknown;
   @ApiProperty({ type: () => CustomerContactDto, nullable: true, description: 'Admin only. Null if the account no longer exists.' })
   customer!: CustomerContactDto | null;

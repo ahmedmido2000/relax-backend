@@ -323,6 +323,7 @@ export class BookingsService {
             endsAt,
             durationMinutes,
             status: opts.confirm ? 'CONFIRMED' : 'PENDING', // manual payment: confirmed by an admin (AGENTS.md)
+            stageId: (await tx.orderStage.findFirst({ where: { isStart: true }, select: { id: true } }))?.id ?? null, // dashboard start stage
             source: opts.source ?? 'WEBSITE',
             createdByUserId: opts.createdByUserId ?? null,
             paidAmount: new Prisma.Decimal(0),
@@ -517,6 +518,7 @@ export class BookingsService {
         staffId: query.staffId,
         customerId: query.customerId,
         source: query.source,
+        ...(query.stageId === 'none' ? { stageId: null } : query.stageId ? { stageId: query.stageId } : {}),
         ...(query.kind === 'PACKAGE' ? { packageId: { not: null } } : query.kind === 'SERVICE' ? { packageId: null } : {}),
         ...(term
           ? { customer: { OR: [{ name: { contains: term, mode: 'insensitive' } }, { email: { contains: term, mode: 'insensitive' } }, { phone: { contains: term } }] } }
@@ -1031,6 +1033,7 @@ function toAdminDto(b: BookingRow, customer: CustomerContactDto | null, staffNam
     staffId: b.staffId,
     cancelledByUserId: b.cancelledByUserId,
     cancellationReason: b.cancellationReason,
+    stageId: b.stageId ?? null,
     pricingBreakdown: b.pricingBreakdown,
     customer,
   };

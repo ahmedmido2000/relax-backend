@@ -160,6 +160,15 @@ await check('several services in one visit: minutes and prices add up, one deliv
   await rejects(service.create(alice, req({ extraServiceIds: ['srv-off'], startTime: '13:00' }), NOW), 'SERVICE_NOT_FOUND');
 });
 
+await check('order stages: a new booking starts in the dashboard start stage (none when no start stage)', async () => {
+  const { db, service } = world();
+  await service.create(alice, req(), NOW);
+  assert.equal(db.tables.booking![0]!.stageId, null);
+  db.tables.orderStage!.push({ id: 'stg-1', nameAr: 'جديد', isStart: true, sortOrder: 0 });
+  await service.create(bob, req({ startTime: '12:00' }), NOW);
+  assert.equal(db.tables.booking![1]!.stageId, 'stg-1');
+});
+
 await check('customer choice of specialist: refused while the dashboard setting is off, honoured when on', async () => {
   const { db, availability } = world();
   const audit = new AuditService(db as never);
