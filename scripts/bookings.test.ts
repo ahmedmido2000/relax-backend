@@ -150,8 +150,13 @@ await check('several services in one visit: minutes and prices add up, one deliv
   assert.equal(b.pricing.discountableAmount, 300 + 75.5 + 200);
   assert.equal(b.pricing.deliveryFee, 25);
   assert.equal(db.tables.booking![0]!.staffId, 'st-b');
-  // The main service twice, an inactive one, or extras with a package are refused.
-  await rejects(service.create(alice, req({ extraServiceIds: ['srv'], startTime: '13:00' }), NOW), 'VALIDATION_FAILED');
+  // Quantity: the main service twice is one visit of twice the minutes and price, named "مساج ×2".
+  const q = await service.create(bob, req({ extraServiceIds: ['srv'], startTime: '10:00' }), NOW);
+  assert.equal(q.durationMinutes, 120);
+  assert.equal(q.serviceNameAr, 'مساج ×2');
+  assert.equal(q.pricing.discountableAmount, 600);
+  assert.equal(q.pricing.deliveryFee, 25);
+  // An inactive service or extras with a package are refused.
   await rejects(service.create(alice, req({ extraServiceIds: ['srv-off'], startTime: '13:00' }), NOW), 'SERVICE_NOT_FOUND');
 });
 

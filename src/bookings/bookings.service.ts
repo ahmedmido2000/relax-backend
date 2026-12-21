@@ -165,9 +165,9 @@ export class BookingsService {
     const addons = (dto.addonIds ?? []).map((id) => service.addons.find((a) => a.id === id)!);
     // Checkout: more services in the same visit, each at its branch price when set (availability validated them).
     const extraIds = dto.extraServiceIds ?? [];
-    const extraRows = extraIds.length ? await this.prisma.service.findMany({ where: { id: { in: extraIds } }, select: { id: true, nameAr: true, price: true, durationMinutes: true } }) : [];
+    const extraRows = extraIds.length ? await this.prisma.service.findMany({ where: { id: { in: [...new Set(extraIds)] } }, select: { id: true, nameAr: true, price: true, durationMinutes: true } }) : [];
     const extraPrices = extraIds.length
-      ? await this.prisma.serviceBranchPrice.findMany({ where: { branchId: branch.id, serviceId: { in: extraIds } }, select: { serviceId: true, price: true } })
+      ? await this.prisma.serviceBranchPrice.findMany({ where: { branchId: branch.id, serviceId: { in: [...new Set(extraIds)] } }, select: { serviceId: true, price: true } })
       : [];
     const extras: ExtraService[] = extraIds.map((id) => {
       const r = extraRows.find((x) => x.id === id)!;
@@ -327,7 +327,7 @@ export class BookingsService {
             createdByUserId: opts.createdByUserId ?? null,
             paidAmount: new Prisma.Decimal(0),
             paymentStatus: 'UNPAID', // P5: updated only by confirmed manual payments
-            serviceNameAr: [service.nameAr, ...extras.map((e) => e.nameAr)].join(' + '),
+            serviceNameAr: visitName(service, extras),
             servicePrice: service.price,
             extraServices: extras.length
               ? (extras.map((e) => ({ ...e, price: moneyToApi(e.price) })) as unknown as Prisma.InputJsonValue)
@@ -959,6 +959,16 @@ type ExtraService = { serviceId: string; nameAr: string; price: Prisma.Decimal; 
 /** Services added to the visit at checkout, as stored on the booking (empty for older bookings). */
 function extraServicesOf(b: Pick<Booking, 'extraServices'>): { serviceId: string; nameAr: string; price: number; durationMinutes: number }[] {
   return Array.isArray(b.extraServices) ? (b.extraServices as unknown as { serviceId: string; nameAr: string; price: number; durationMinutes: number }[]) : [];
+}
+/** "A ×2 + B": each service once, in order, with its quantity when it repeats. */
+function visitName(main: { id: string; nameAr: string }, extras: { serviceId: string; nameAr: string }[]): string {
+  const order: { id: string; nameAr: string; n: number }[] = [];
+  for (const s of [main, ...extras.map((e) => ({ id: e.serviceId, nameAr: e.nameAr }))]) {
+    const hit = order.find((o) => o.id === s.id);
+    if (hit) hit.n++;
+    else order.push({ ...s, n: 1 });
+  }
+  return order.map((o) => (o.n > 1 ? `${o.nameAr} ×${o.n}` : o.nameAr)).join(' + ');
 }
 const extraServiceIdsOf = (b: Pick<Booking, 'extraServices'>) => extraServicesOf(b).map((e) => e.serviceId);
 const slotUnavailable = () => new AppException(ErrorCode.BOOKING_SLOT_UNAVAILABLE, HttpStatus.CONFLICT);

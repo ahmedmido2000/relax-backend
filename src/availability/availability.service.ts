@@ -133,7 +133,8 @@ export class AvailabilityService {
       throw new AppException(ErrorCode.VALIDATION_FAILED, HttpStatus.BAD_REQUEST, { reason: 'SERVICE_OR_PACKAGE' });
     }
     const extraIds = query.extraServiceIds ?? [];
-    if (extraIds.length > 0 && (query.packageId || extraIds.includes(query.serviceId!) || new Set(extraIds).size !== extraIds.length)) {
+    // Quantity: a service may repeat (the main one too); each repeat adds its minutes. Not with a package.
+    if (extraIds.length > 0 && query.packageId) {
       throw new AppException(ErrorCode.VALIDATION_FAILED, HttpStatus.BAD_REQUEST, { fields: [{ field: 'extraServiceIds', errors: ['invalid'] }] });
     }
     if (query.packageId) {
@@ -153,13 +154,16 @@ export class AvailabilityService {
     const addonIds = query.addonIds ?? [];
     const addons = addonIds.map((id) => service.addons.find((a) => a.id === id && a.active));
     if (addons.some((a) => !a)) throw new AppException(ErrorCode.ADDON_NOT_FOUND, HttpStatus.BAD_REQUEST);
-    const extras = extraIds.length
-      ? await this.prisma.service.findMany({ where: { id: { in: extraIds }, active: true, category: { active: true } }, select: { id: true, durationMinutes: true } })
+    const uniqueExtra = [...new Set(extraIds)];
+    const extraRows = uniqueExtra.length
+      ? await this.prisma.service.findMany({ where: { id: { in: uniqueExtra }, active: true, category: { active: true } }, select: { id: true, durationMinutes: true } })
       : [];
-    if (extras.length !== extraIds.length) throw new AppException(ErrorCode.SERVICE_NOT_FOUND, HttpStatus.NOT_FOUND);
+    if (extraRows.length !== uniqueExtra.length) throw new AppException(ErrorCode.SERVICE_NOT_FOUND, HttpStatus.NOT_FOUND);
+    const extraMinutes = extraIds.reduce((sum, id) => sum + extraRows.find((e) => e.id === id)!.durationMinutes, 0);
     return {
-      serviceIds: [service.id, ...extraIds],
-      durationMinutes: service.durationMinutes + addons.reduce((sum, a) => sum + (a?.durationMinutes ?? 0), 0) + extras.reduce((sum, e) => sum + e.durationMinutes, 0),
+      // Unique ids: the specialist must do each service once (repeats need no other skill).
+      serviceIds: [...new Set([service.id, ...extraIds])],
+      durationMinutes: service.durationMinutes + addons.reduce((sum, a) => sum + (a?.durationMinutes ?? 0), 0) + extraMinutes,
     };
   }
 

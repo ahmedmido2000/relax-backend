@@ -26,7 +26,6 @@ export class AvailabilityQueryDto {
   @Transform(({ value }) => (typeof value === 'string' ? value.split(',').map((s) => s.trim()).filter(Boolean) : value))
   @IsArray()
   @ArrayMaxSize(4)
-  @ArrayUnique()
   @IsString({ each: true })
   @MaxLength(100, { each: true })
   extraServiceIds?: string[];

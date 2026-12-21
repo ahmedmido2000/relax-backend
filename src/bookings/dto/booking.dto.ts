@@ -39,9 +39,9 @@ export class CreateBookingDto {
   @ApiPropertyOptional({ type: [String] })
   @IsOptional() @IsArray() @ArrayMaxSize(10) @ArrayUnique() @IsString({ each: true }) @MaxLength(100, { each: true })
   addonIds?: string[];
-  /** Checkout: more services in the same visit, after the main one (max 4, not with a package). */
+  /** Checkout: more services in the same visit, after the main one (max 4, not with a package). An id may repeat (quantity). */
   @ApiPropertyOptional({ type: [String] })
-  @IsOptional() @IsArray() @ArrayMaxSize(4) @ArrayUnique() @IsString({ each: true }) @MaxLength(100, { each: true })
+  @IsOptional() @IsArray() @ArrayMaxSize(4) @IsString({ each: true }) @MaxLength(100, { each: true })
   extraServiceIds?: string[];
   @ApiPropertyOptional({ maxLength: 500 }) @IsOptional() @Trim() @IsString() @MaxLength(500) notes?: string;
   /**
