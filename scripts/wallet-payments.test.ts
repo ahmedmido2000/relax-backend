@@ -330,4 +330,16 @@ await check('unchanged: cash and bank transfer stay PENDING for review; bank nee
   assert.equal((await c.wallet.summary('cust-alice')).balance, 100, 'admin cancellation: 0% fee, the 100 SAR is back in the wallet');
 });
 
+
+await check('stage 7: points pay at most maxRedeemPercent of the booking total, across payments', async () => {
+  const w = world();
+  w.db.tables.loyaltySettings![0]!.maxRedeemPercent = 25; // 25% of 400.50 = 100.12 SAR
+  w.givePoints(10_000);
+  await w.pay('bk-1', { method: 'LOYALTY_POINTS', points: 1000 }); // 50 SAR
+  const d = await rejects(w.pay('bk-1', { method: 'LOYALTY_POINTS', points: 1100 }), 'LOYALTY_REDEMPTION_LIMIT', 409); // +55 > 100.12
+  assert.equal(d.maxPercent, 25);
+  assert.equal(d.remaining, 50.12);
+  await w.pay('bk-1', { method: 'LOYALTY_POINTS', points: 1002 }); // +50.10 -> 100.10, allowed
+});
+
 console.log(`\n${passed} checks passed`);

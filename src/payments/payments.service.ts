@@ -108,6 +108,14 @@ export class PaymentsService {
         }
         amount = pointsToSar(dto.points!, pointValue);
         if (amount.gt(open)) throw exceedsOutstanding(open);
+        // Stage 7: points may pay at most maxRedeemPercent of the booking total (all points payments together).
+        if (settings?.maxRedeemPercent) {
+          const cap = booking.totalPayable.mul(settings.maxRedeemPercent).div(100).toDecimalPlaces(2, Prisma.Decimal.ROUND_DOWN);
+          const already = sumAmounts(rows.filter((r) => r.status === 'CONFIRMED' && r.method === 'LOYALTY_POINTS'));
+          if (already.add(amount).gt(cap)) {
+            throw new AppException(ErrorCode.LOYALTY_REDEMPTION_LIMIT, HttpStatus.CONFLICT, { maxPercent: settings.maxRedeemPercent, remaining: moneyToApi(Prisma.Decimal.max(cap.sub(already), 0)) });
+          }
+        }
         const available = await pointsBalance(tx, customer.id);
         if (dto.points! > available) throw new AppException(ErrorCode.LOYALTY_INSUFFICIENT_POINTS, HttpStatus.CONFLICT, { balance: available });
       } else {

@@ -134,6 +134,7 @@ export const ErrorCode = {
   // F6: wallet and points payments
   WALLET_INSUFFICIENT_BALANCE: 'WALLET_INSUFFICIENT_BALANCE',
   LOYALTY_INSUFFICIENT_POINTS: 'LOYALTY_INSUFFICIENT_POINTS',
+  LOYALTY_REDEMPTION_LIMIT: 'LOYALTY_REDEMPTION_LIMIT',
   LOYALTY_BELOW_MINIMUM_REDEMPTION: 'LOYALTY_BELOW_MINIMUM_REDEMPTION',
   // F7: gift cards
   /** One generic answer for unknown, malformed, expired, cancelled or already-redeemed codes. */

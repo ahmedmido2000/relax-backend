@@ -1,6 +1,7 @@
 import { Injectable, Logger, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { BookingsService } from '../bookings/bookings.service.js';
+import { LoyaltyService } from '../loyalty/loyalty.service.js';
 import { CampaignsService } from '../campaigns/campaigns.service.js';
 import { CustomerNotifier } from '../notifications/customer-notifier.service.js';
 import { NotificationsService } from '../notifications/notifications.service.js';
@@ -34,6 +35,8 @@ export interface JobsResult {
   staffEmails: number;
   /** Scheduled campaigns sent by this run. */
   campaigns: number;
+  /** Customers whose unused points expired in this run. */
+  expiredPoints: number;
 }
 
 /**
@@ -57,6 +60,7 @@ export class JobsService {
     private readonly config: ConfigService,
     @Optional() private readonly templates?: NotificationTemplatesService,
     @Optional() private readonly campaigns?: CampaignsService,
+    @Optional() private readonly loyalty?: LoyaltyService,
   ) {}
 
   /** PENDING_TTL_HOURS: positive integer, or undefined (feature off). */
@@ -73,7 +77,8 @@ export class JobsService {
     const pendingAlerts = await this.alertUnconfirmed(now);
     const staffEmails = await this.notifications.emailPendingStaffNotices(now);
     const campaigns = (await this.campaigns?.runDue(now)) ?? 0;
-    const result = { ranAt: now.toISOString(), expired, reminders, dayReminders, pendingAlerts, staffEmails, campaigns };
+    const expiredPoints = (await this.loyalty?.expirePoints(now)) ?? 0;
+    const result = { ranAt: now.toISOString(), expired, reminders, dayReminders, pendingAlerts, staffEmails, campaigns, expiredPoints };
     this.logger.log(`Jobs: expired ${expired.pastStart}+${expired.ttl}, reminders ${reminders.customers}/${reminders.staff}`);
     return result;
   }

@@ -43,6 +43,8 @@ export interface ReportSummaryDto {
   byHour: { hour: number; bookings: number }[];
   /** 0 = Sunday … 6 = Saturday → non-cancelled bookings. */
   byWeekday: { weekday: number; bookings: number; billed: number }[];
+  /** Non-cancelled bookings by the booking address's city and neighborhood (bookings without an address are left out). */
+  byArea: { city: string; neighborhood: string | null; bookings: number; billed: number }[];
   tax: { billed: number; vat: number; net: number; byMonth: { month: string; billed: number; vat: number }[] };
   loyalty: { pointsEarned: number; pointsRedeemed: number; customersEarning: number; walletCredits: number; walletDebits: number; giftCardsIssued: number; giftCardsValue: number };
 }
@@ -63,7 +65,7 @@ export class ReportsService {
       where,
       select: {
         id: true, customerId: true, staffId: true, branchId: true, packageId: true, status: true, source: true, date: true,
-        serviceNameAr: true, totalPayable: true, paidAmount: true, discountAmount: true, deliveryFee: true, vatAmount: true, startTime: true,
+        serviceNameAr: true, addressSnapshot: true, totalPayable: true, paidAmount: true, discountAmount: true, deliveryFee: true, vatAmount: true, startTime: true,
         customer: { select: { name: true, phone: true } },
       },
     });
@@ -189,6 +191,19 @@ export class ReportsService {
         customerId, name: v.name, phone: v.phone, bookings: v.bookings, billed: sar(v.billed), paid: sar(v.paid), lastDate: v.lastDate,
       })).sort((a, b) => b.billed - a.billed).slice(0, 20),
       byHour: [...hourMap].sort(([a], [b]) => a - b).map(([hour, bookings]) => ({ hour, bookings })),
+      byArea: (() => {
+        const m = new Map<string, { city: string; neighborhood: string | null; bookings: number; billed: Prisma.Decimal }>();
+        for (const b of live) {
+          const a = b.addressSnapshot as { cityNameAr?: string; neighborhoodNameAr?: string | null } | null;
+          if (!a?.cityNameAr) continue;
+          const key = `${a.cityNameAr}|${a.neighborhoodNameAr ?? ''}`;
+          const v = m.get(key) ?? { city: a.cityNameAr, neighborhood: a.neighborhoodNameAr ?? null, bookings: 0, billed: ZERO() };
+          v.bookings++;
+          v.billed = add(v.billed, b.totalPayable);
+          m.set(key, v);
+        }
+        return [...m.values()].map((v) => ({ ...v, billed: sar(v.billed) })).sort((a, b) => b.bookings - a.bookings);
+      })(),
       byWeekday: Array.from({ length: 7 }, (_, wd) => ({ weekday: wd, bookings: weekdayMap.get(wd)?.bookings ?? 0, billed: sar(weekdayMap.get(wd)?.billed) })),
       tax: {
         billed: sar(billed), vat: sar(vatTotal), net: sar(billed.sub(vatTotal)),

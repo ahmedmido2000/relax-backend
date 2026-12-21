@@ -808,6 +808,8 @@ enum LoyaltyTransactionType {
   EARNED
   /// F6: points spent on a LOYALTY_POINTS payment (negative points; linked to the payment).
   REDEEMED
+  /// Stage 7: points that passed the expiry period unused (negative points, oldest earnings first).
+  EXPIRED
 }
 
 /// F5: loyalty ledger. The balance is the sum of a customer's rows (never a stored counter). EARNED rows are written
@@ -851,6 +853,10 @@ model LoyaltySettings {
   pointValueSar   Decimal  @default(0.05) @map("point_value_sar") @db.Decimal(8, 4)
   /// F6: minimum whole points per LOYALTY_POINTS payment.
   minRedeemPoints Int      @default(100) @map("min_redeem_points")
+  /// Stage 7: points may pay at most this % of a booking's total (null = no limit).
+  maxRedeemPercent Int?    @map("max_redeem_percent")
+  /// Stage 7: earned points expire after this many months, oldest first (null = never).
+  expiryMonths    Int?     @map("expiry_months")
   updatedByUserId String?  @map("updated_by_user_id")
   updatedAt       DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 

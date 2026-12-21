@@ -221,18 +221,18 @@ await check('no points: NO_SHOW, CANCELLED, COMPLETED but unpaid, rate 0; the di
 await check('settings: rate read/updated (audited) and applied to later earnings with its snapshot; validation', async () => {
   const w = world({ paymentStatus: 'PAID', paidAmount: D(400.5) });
   assert.equal((await w.loyalty.getSettings()).pointsPerSar, 1);
-  const updated = await w.loyalty.updateSettings(admin, 2);
+  const updated = await w.loyalty.updateSettings(admin, { pointsPerSar: 2 });
   assert.equal(updated.pointsPerSar, 2);
   const a = w.db.tables.auditLog!.find((x) => x.action === 'LOYALTY_SETTINGS_UPDATED')!;
-  assert.deepEqual([a.entityType, a.before, a.after], ['LOYALTY_SETTINGS', { pointsPerSar: 1 }, { pointsPerSar: 2 }]);
+  assert.deepEqual([a.entityType, a.before, a.after], ['LOYALTY_SETTINGS', { pointsPerSar: 1, maxRedeemPercent: null, expiryMonths: null }, { pointsPerSar: 2, maxRedeemPercent: null, expiryMonths: null }]);
   await w.bookings.updateStatus(admin, 'bk-1', 'COMPLETED', undefined, AFTER_START);
   assert.equal(w.ledger()[0]!.points, 653, '2 x 326.52 = 653.04 -> 653');
   assert.ok(w.ledger()[0]!.pointsPerSar.equals(D(2)));
   const missing = world();
   missing.db.tables.loyaltySettings!.length = 0;
-  assert.deepEqual(await missing.loyalty.getSettings(), { pointsPerSar: 1, updatedAt: null }, 'approved default if the row is missing');
+  assert.deepEqual(await missing.loyalty.getSettings(), { pointsPerSar: 1, maxRedeemPercent: null, expiryMonths: null, updatedAt: null }, 'approved default if the row is missing');
   const v = (body: Record<string, unknown>) => appValidationPipe.transform(body, { type: 'body', metatype: UpdateLoyaltySettingsDto });
-  for (const bad of [{ pointsPerSar: -1 }, { pointsPerSar: 101 }, { pointsPerSar: 1.234 }, { pointsPerSar: '1' }, {}, { pointsPerSar: 1, extra: true }]) {
+  for (const bad of [{ pointsPerSar: -1 }, { pointsPerSar: 101 }, { pointsPerSar: 1.234 }, { pointsPerSar: '1' }, { pointsPerSar: 1, extra: true }, { maxRedeemPercent: 0 }, { maxRedeemPercent: 101 }, { expiryMonths: 0 }, { expiryMonths: 1.5 }]) {
     await assert.rejects(Promise.resolve().then(() => v(bad)), JSON.stringify(bad));
   }
   assert.equal(((await v({ pointsPerSar: 0.5 })) as UpdateLoyaltySettingsDto).pointsPerSar, 0.5);
