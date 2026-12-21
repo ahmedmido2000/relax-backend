@@ -203,6 +203,8 @@ export class BookingQuoteDto {
 /** Customer view: no staff identity, no internal pricing breakdown. */
 export class CustomerBookingDto {
   @ApiProperty() id!: string;
+  /** Stage 8: the order this visit belongs to (null for bookings made before orders). */
+  @ApiProperty({ type: String, nullable: true }) orderId!: string | null;
   /** 4-digit code she gives the specialist at the end of the visit (null on older bookings). Never sent to staff. */
   @ApiProperty({ type: String, nullable: true }) completionCode!: string | null;
   /** Slice 2: set for a package booking (serviceNameAr / servicePrice then hold the package). */

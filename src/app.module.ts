@@ -1,5 +1,6 @@
 import { WhatsAppModule } from './whatsapp/whatsapp.module.js';
 import { SetupStatusModule } from './setup-status/setup-status.controller.js';
+import { OrdersModule } from './orders/orders.controller.js';
 import { DeliveryZonesModule } from './delivery-zones/delivery-zones.module.js';
 import { CampaignsModule } from './campaigns/campaigns.module.js';
 import { MessagingModule } from './messaging/messaging.service.js';
@@ -53,6 +54,7 @@ import { JobsModule } from './jobs/jobs.module.js';
     CampaignsModule,
     DeliveryZonesModule,
     SetupStatusModule,
+    OrdersModule,
     ConfigModule.forRoot({ isGlobal: true, validate: validateEnv }),
     // Strict limits count in Postgres (shared by every serverless instance); see common/rate-limit-storage.ts.
     ThrottlerModule.forRootAsync({

@@ -73,6 +73,13 @@ export interface CreateOptions {
   servicePrice?: number;
   /** Dashboard only: book opts.staffId at this time even if the schedule says she is not free. */
   overrideAvailability?: boolean;
+  /**
+   * Stage 8 (orders): run inside the caller's transaction (all bookings of one order commit or roll back together).
+   * Emails are then not sent here: they are pushed to afterCommit for the caller to send once it has committed.
+   */
+  tx?: Prisma.TransactionClient;
+  orderId?: string;
+  afterCommit?: (() => Promise<void>)[];
 }
 
 /** 4 random digits (crypto), e.g. "0473". */
@@ -294,8 +301,9 @@ export class BookingsService {
     const endsAt = new Date(toInstant(dto.date, end));
 
     let booking: Awaited<ReturnType<typeof this.prisma.booking.create>>;
+    const run = <T,>(fn: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T> => (opts.tx ? fn(opts.tx) : this.prisma.$transaction(fn));
     try {
-    booking = await this.prisma.$transaction(async (tx) => {
+    booking = await run(async (tx) => {
       // Lock order, always: customer row -> coupon row (F2) -> staff rows (id order). Batch 3b: the customer row is
       // locked first, so concurrent requests of the same customer are checked one after the other.
       await tx.$queryRaw`SELECT id FROM users WHERE id = ${customer.id} FOR UPDATE`;
@@ -335,6 +343,7 @@ export class BookingsService {
         const created = await tx.booking.create({
           data: {
             customerId: customer.id,
+            orderId: opts.orderId ?? null,
             branchId: branch.id,
             serviceId: service.id,
             packageId: cat.packageId,
@@ -411,9 +420,14 @@ export class BookingsService {
       if (err instanceof ReplayedRequest) return (await replay())!;
       throw err;
     }
-    await this.notifier?.email(bookingEvent(opts.confirm ? 'BOOKING_CONFIRMED' : 'BOOKING_CREATED', booking)); // P7: only after the commit
-    if (!opts.createdByUserId) await this.adminNotifier?.email(bookingEvent('BOOKING_CREATED', booking));
-    return toCustomerDto(await this.withAddons(this.prisma, booking));
+    const created = booking;
+    const emails = async () => {
+      await this.notifier?.email(bookingEvent(opts.confirm ? 'BOOKING_CONFIRMED' : 'BOOKING_CREATED', created)); // P7: only after the commit
+      if (!opts.createdByUserId) await this.adminNotifier?.email(bookingEvent('BOOKING_CREATED', created));
+    };
+    if (opts.tx) opts.afterCommit?.push(emails);
+    else await emails();
+    return toCustomerDto(await this.withAddons(opts.tx ?? this.prisma, booking));
   }
 
   // ───────────── Customer ─────────────
@@ -566,6 +580,18 @@ export class BookingsService {
    */
   async adminCreate(actor: AuthUser, dto: AdminCreateBookingDto, now: Date = new Date(), scope?: BranchScope): Promise<AdminBookingDto> {
     assertInScope(scope, dto.branchId);
+    const customerId = await this.resolveAdminCustomer(actor, dto);
+    const { customerId: _c, newCustomer: _n, staffId, source, confirm, servicePrice, overrideAvailability, ...booking } = dto;
+    if (overrideAvailability && !staffId) {
+      throw new AppException(ErrorCode.VALIDATION_FAILED, HttpStatus.BAD_REQUEST, { fields: [{ field: 'staffId', errors: ['requiredWithOverrideAvailability'] }] });
+    }
+    if (dto.addressId && !this.account) throw new AppException(ErrorCode.ADDRESS_NOT_FOUND, HttpStatus.NOT_FOUND);
+    const created = await this.create({ id: customerId }, booking, now, { source, createdByUserId: actor.id, staffId, confirm, servicePrice, overrideAvailability });
+    return this.get(created.id);
+  }
+
+  /** Dashboard: an existing active CLIENT, or one found / created by phone (no password). */
+  async resolveAdminCustomer(actor: AuthUser, dto: Pick<AdminCreateBookingDto, 'customerId' | 'newCustomer' | 'source'>): Promise<string> {
     if (!!dto.customerId === !!dto.newCustomer) {
       throw new AppException(ErrorCode.VALIDATION_FAILED, HttpStatus.BAD_REQUEST, { fields: [{ field: 'customerId', errors: ['exactlyOneOfCustomerIdOrNewCustomer'] }] });
     }
@@ -584,13 +610,7 @@ export class BookingsService {
         return u;
       })).id;
     }
-    const { customerId: _c, newCustomer: _n, staffId, source, confirm, servicePrice, overrideAvailability, ...booking } = dto;
-    if (overrideAvailability && !staffId) {
-      throw new AppException(ErrorCode.VALIDATION_FAILED, HttpStatus.BAD_REQUEST, { fields: [{ field: 'staffId', errors: ['requiredWithOverrideAvailability'] }] });
-    }
-    if (dto.addressId && !this.account) throw new AppException(ErrorCode.ADDRESS_NOT_FOUND, HttpStatus.NOT_FOUND);
-    const created = await this.create({ id: customerId }, booking, now, { source, createdByUserId: actor.id, staffId, confirm, servicePrice, overrideAvailability });
-    return this.get(created.id);
+    return customerId;
   }
 
   /**
@@ -1011,6 +1031,7 @@ const slotUnavailable = () => new AppException(ErrorCode.BOOKING_SLOT_UNAVAILABL
 function toCustomerDto(b: BookingRow): CustomerBookingDto {
   return {
     id: b.id,
+    orderId: b.orderId ?? null,
     completionCode: b.completionCode ?? null,
     packageId: b.packageId ?? null,
     status: b.status,

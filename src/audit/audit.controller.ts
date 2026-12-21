@@ -10,7 +10,7 @@ import { Permissions } from '../rbac/permissions.decorator.js';
 /** Every entity type the services write (filterable). */
 export const AUDIT_ENTITY_TYPES = [
   'AUTOMATIC_DISCOUNT', 'BLOCKED_PERIOD', 'BOOKING', 'COMMISSION', 'CONTACT_MESSAGE', 'COUPON', 'GIFT_CARD', 'GIFT_CARD_ORDER',
-  'HOLIDAY', 'LOYALTY_SETTINGS', 'PAYMENT', 'REVIEW', 'ROLE_ASSIGNMENT', 'SITE_CONTENT', 'STAFF', 'USER', 'WALLET',
+  'HOLIDAY', 'LOYALTY_SETTINGS', 'ORDER', 'PAYMENT', 'REVIEW', 'ROLE_ASSIGNMENT', 'SITE_CONTENT', 'STAFF', 'USER', 'WALLET',
 ];
 
 export class AuditLogQueryDto {

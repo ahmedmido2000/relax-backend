@@ -1,0 +1,265 @@
+import { HttpStatus, Injectable } from '@nestjs/common';
+import type { AuthUser } from '../auth/auth.decorators.js';
+import { AuditService } from '../audit/audit.service.js';
+import { BookingsService } from '../bookings/bookings.service.js';
+import { AppException } from '../common/app.exception.js';
+import { ErrorCode } from '../common/error-codes.js';
+import { moneyFromApi, moneyToApi } from '../common/money.js';
+import { Prisma } from '../generated/prisma/client.js';
+import type { CustomerEvent } from '../notifications/customer-notifier.service.js';
+import { outstandingAmount, PAYABLE_BOOKING_STATUSES, sumAmounts } from '../payments/payment-rules.js';
+import { PaymentsService } from '../payments/payments.service.js';
+import { MAX_ORDER_AMOUNT_SAR, validateMoney } from '../pricing/pricing-engine.js';
+import { PrismaService } from '../prisma/prisma.service.js';
+import { fromDbDate } from '../staff/staff-rules.js';
+import type { AdminCheckoutOrderDto, CheckoutOrderDto, CreditNoteInputDto, OrderDto, OrderQueryDto, PayOrderDto } from './orders.dto.js';
+
+type Tx = Prisma.TransactionClient;
+/** Shown numbers start at #1001 (the stored sequence starts at 1). */
+export const ORDER_NUMBER_OFFSET = 1000;
+/** Several bookings in one transaction take longer than Prisma's 5 s default. */
+const TX_OPTIONS = { timeout: 30_000, maxWait: 10_000 };
+const ZERO = new Prisma.Decimal(0);
+
+const orderInclude = {
+  bookings: { orderBy: { startsAt: 'asc' as const }, include: { staff: { select: { nameAr: true } } } },
+  creditNotes: { orderBy: { number: 'asc' as const } },
+} satisfies Prisma.OrderInclude;
+type OrderRow = Prisma.OrderGetPayload<{ include: typeof orderInclude }>;
+
+/**
+ * Stage 8: one order, several bookings.
+ * - Checkout creates every booking of the order in ONE transaction (all or nothing), each through the normal booking
+ *   rules (availability under staff locks, price engine, coupon, limits); the order only groups them.
+ * - Totals are always summed here from the bookings; nothing about money is stored on the order except the invoice
+ *   total at issue time.
+ * - An order payment is split across the bookings' outstanding amounts, oldest visit first, one payment row per
+ *   booking, in one transaction (all booking rows locked in id order first).
+ * - One invoice per order; once issued nothing is added to the order and corrections are credit notes.
+ */
+@Injectable()
+export class OrdersService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly bookings: BookingsService,
+    private readonly payments: PaymentsService,
+    private readonly audit: AuditService,
+  ) {}
+
+  // ───────────── Checkout ─────────────
+
+  async checkout(customer: AuthUser, dto: CheckoutOrderDto, now: Date = new Date()): Promise<OrderDto> {
+    const requestKey = dto.requestId ?? null;
+    const prior = requestKey ? await this.prisma.order.findUnique({ where: { customerId_requestKey: { customerId: customer.id, requestKey } } }) : null;
+    if (prior) return this.getOwn(customer.id, prior.id);
+    const afterCommit: (() => Promise<void>)[] = [];
+    const id = await this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM users WHERE id = ${customer.id} FOR UPDATE`;
+      if (requestKey) {
+        const again = await tx.order.findUnique({ where: { customerId_requestKey: { customerId: customer.id, requestKey } }, select: { id: true } });
+        if (again) return again.id;
+      }
+      const order = await tx.order.create({ data: { customerId: customer.id, requestKey, source: 'WEBSITE' } });
+      for (const item of dto.items) {
+        const { requestId: _r, ...one } = item;
+        await this.bookings.create(customer, one, now, { tx, orderId: order.id, afterCommit });
+      }
+      await this.audit.record(tx, { actorUserId: customer.id, action: 'ORDER_CREATED', entityType: 'ORDER', entityId: order.id, after: { bookings: dto.items.length } });
+      return order.id;
+    }, TX_OPTIONS);
+    for (const send of afterCommit) await send();
+    return this.getOwn(customer.id, id);
+  }
+
+  async adminCheckout(actor: AuthUser, dto: AdminCheckoutOrderDto, now: Date = new Date()): Promise<OrderDto> {
+    const customerId = await this.bookings.resolveAdminCustomer(actor, { customerId: dto.customerId, newCustomer: dto.newCustomer, source: dto.source });
+    for (const item of dto.items) {
+      if (item.overrideAvailability && !item.staffId) {
+        throw new AppException(ErrorCode.VALIDATION_FAILED, HttpStatus.BAD_REQUEST, { fields: [{ field: 'staffId', errors: ['requiredWithOverrideAvailability'] }] });
+      }
+    }
+    const afterCommit: (() => Promise<void>)[] = [];
+    const id = await this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM users WHERE id = ${customerId} FOR UPDATE`;
+      const order = await tx.order.create({ data: { customerId, source: dto.source, createdByUserId: actor.id } });
+      for (const item of dto.items) {
+        const { customerId: _c, newCustomer: _n, staffId, source: _s, confirm: _f, servicePrice, overrideAvailability, requestId: _r, ...booking } = item;
+        await this.bookings.create({ id: customerId }, booking, now, {
+          tx, orderId: order.id, afterCommit, source: dto.source, createdByUserId: actor.id, staffId, confirm: dto.confirm, servicePrice, overrideAvailability,
+        });
+      }
+      await this.audit.record(tx, { actorUserId: actor.id, action: 'ORDER_CREATED', entityType: 'ORDER', entityId: order.id, after: { customerId, bookings: dto.items.length, source: dto.source } });
+      return order.id;
+    }, TX_OPTIONS);
+    for (const send of afterCommit) await send();
+    return this.get(id);
+  }
+
+  // ───────────── Read ─────────────
+
+  async list(q: OrderQueryDto): Promise<OrderDto[]> {
+    const rows = await this.prisma.order.findMany({
+      where: { ...(q.customerId ? { customerId: q.customerId } : {}), ...(q.number ? { number: q.number - ORDER_NUMBER_OFFSET } : {}) },
+      orderBy: { createdAt: 'desc' }, take: 100, include: orderInclude,
+    });
+    return this.toDtos(rows);
+  }
+
+  async get(id: string): Promise<OrderDto> {
+    const row = await this.prisma.order.findUnique({ where: { id }, include: orderInclude });
+    if (!row) throw orderNotFound();
+    return (await this.toDtos([row]))[0]!;
+  }
+
+  async listOwn(customerId: string): Promise<OrderDto[]> {
+    const rows = await this.prisma.order.findMany({ where: { customerId }, orderBy: { createdAt: 'desc' }, take: 100, include: orderInclude });
+    return this.toDtos(rows);
+  }
+
+  async getOwn(customerId: string, id: string): Promise<OrderDto> {
+    const row = await this.prisma.order.findFirst({ where: { id, customerId }, include: orderInclude });
+    if (!row) throw orderNotFound();
+    return (await this.toDtos([row]))[0]!;
+  }
+
+  // ───────────── Money ─────────────
+
+  /** Splits one payment across the order's open bookings, oldest visit first; one CONFIRMED row per booking. */
+  async pay(actor: AuthUser, id: string, dto: PayOrderDto, now: Date = new Date()): Promise<OrderDto> {
+    if (validateMoney(dto.amount, 'amount', { positive: true, max: MAX_ORDER_AMOUNT_SAR }).length > 0) {
+      throw new AppException(ErrorCode.VALIDATION_FAILED, HttpStatus.BAD_REQUEST);
+    }
+    const amount = moneyFromApi(dto.amount);
+    const reference = dto.reference?.trim() || null;
+    const events = await this.prisma.$transaction(async (tx) => {
+      await this.lockOrder(tx, id);
+      const ids = (await tx.booking.findMany({ where: { orderId: id }, select: { id: true }, orderBy: { id: 'asc' } })).map((b) => b.id);
+      const locked = [];
+      for (const bookingId of ids) locked.push(await this.payments.lock(tx, bookingId)); // id order: no deadlocks
+      const open: { id: string; open: Prisma.Decimal }[] = [];
+      for (const b of [...locked].sort((a, c) => a.startsAt.getTime() - c.startsAt.getTime() || a.id.localeCompare(c.id))) {
+        if (!PAYABLE_BOOKING_STATUSES.includes(b.status)) continue;
+        const rows = await tx.payment.findMany({ where: { bookingId: b.id, status: { in: ['PENDING', 'CONFIRMED'] } } });
+        const o = outstandingAmount(b.totalPayable, sumAmounts(rows.filter((r) => r.status === 'CONFIRMED')), sumAmounts(rows.filter((r) => r.status === 'PENDING')));
+        if (o.gt(0)) open.push({ id: b.id, open: o });
+      }
+      const totalOpen = open.reduce((s, o) => s.add(o.open), ZERO);
+      if (totalOpen.lte(0)) throw new AppException(ErrorCode.ORDER_NOTHING_OUTSTANDING, HttpStatus.CONFLICT);
+      if (amount.gt(totalOpen)) throw new AppException(ErrorCode.PAYMENT_AMOUNT_EXCEEDS_OUTSTANDING, HttpStatus.BAD_REQUEST, { outstanding: moneyToApi(totalOpen) });
+      const out: CustomerEvent[] = [];
+      const shares: { bookingId: string; amount: number }[] = [];
+      for (const share of allocateOldestFirst(open, amount)) {
+        const r = await this.payments.recordInTx(tx, actor, { bookingId: share.id, method: dto.method, amount: share.amount, reference, orderId: id }, 'ALL', now);
+        out.push(r.event);
+        shares.push({ bookingId: share.id, amount: moneyToApi(share.amount) });
+      }
+      await this.audit.record(tx, { actorUserId: actor.id, action: 'ORDER_PAYMENT_RECORDED', entityType: 'ORDER', entityId: id, after: { method: dto.method, amount: moneyToApi(amount), shares } });
+      return out;
+    }, TX_OPTIONS);
+    for (const ev of events) await this.payments.emailEvent(ev);
+    return this.get(id);
+  }
+
+  /** One invoice per order, numbered on its own sequence. Issued once; after that the order is locked. */
+  async issueInvoice(actor: AuthUser, id: string, now: Date = new Date()): Promise<OrderDto> {
+    await this.prisma.$transaction(async (tx) => {
+      const order = await this.lockOrder(tx, id);
+      if (order.invoiceNumber !== null) throw new AppException(ErrorCode.ORDER_INVOICE_ALREADY_ISSUED, HttpStatus.CONFLICT);
+      // One invoice number at a time across all orders (transaction-scoped advisory lock).
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('order_invoice_number'))`;
+      const last = await tx.order.aggregate({ _max: { invoiceNumber: true } });
+      const bookings = await tx.booking.findMany({ where: { orderId: id }, select: { status: true, totalPayable: true } });
+      const total = orderTotal(bookings);
+      const invoiceNumber = (last._max.invoiceNumber ?? 0) + 1;
+      await tx.order.update({ where: { id }, data: { invoiceNumber, invoiceIssuedAt: now, invoiceIssuedByUserId: actor.id, invoiceTotal: total } });
+      await this.audit.record(tx, { actorUserId: actor.id, action: 'ORDER_INVOICE_ISSUED', entityType: 'ORDER', entityId: id, after: { invoiceNumber, total: moneyToApi(total) } });
+    });
+    return this.get(id);
+  }
+
+  /** A correction after the invoice: never edits it; capped by the invoice total minus earlier credit notes. */
+  async creditNote(actor: AuthUser, id: string, dto: CreditNoteInputDto): Promise<OrderDto> {
+    if (validateMoney(dto.amount, 'amount', { positive: true, max: MAX_ORDER_AMOUNT_SAR }).length > 0) {
+      throw new AppException(ErrorCode.VALIDATION_FAILED, HttpStatus.BAD_REQUEST);
+    }
+    const amount = moneyFromApi(dto.amount);
+    await this.prisma.$transaction(async (tx) => {
+      const order = await this.lockOrder(tx, id);
+      if (order.invoiceNumber === null || order.invoiceTotal === null) throw new AppException(ErrorCode.ORDER_INVOICE_NOT_ISSUED, HttpStatus.CONFLICT);
+      const earlier = sumAmounts(await tx.creditNote.findMany({ where: { orderId: id }, select: { amount: true } }));
+      const room = order.invoiceTotal.sub(earlier);
+      if (amount.gt(room)) throw new AppException(ErrorCode.CREDIT_NOTE_EXCEEDS_INVOICE, HttpStatus.CONFLICT, { remaining: moneyToApi(Prisma.Decimal.max(room, 0)) });
+      const note = await tx.creditNote.create({ data: { orderId: id, amount, reason: dto.reason.trim(), createdByUserId: actor.id } });
+      await this.audit.record(tx, { actorUserId: actor.id, action: 'CREDIT_NOTE_CREATED', entityType: 'ORDER', entityId: id, after: { creditNoteNumber: note.number, amount: moneyToApi(amount) } });
+    });
+    return this.get(id);
+  }
+
+  private async lockOrder(tx: Tx, id: string) {
+    const rows = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM orders WHERE id = ${id} FOR UPDATE`;
+    if (rows.length === 0) throw orderNotFound();
+    return tx.order.findUniqueOrThrow({ where: { id } });
+  }
+
+  private async toDtos(rows: OrderRow[]): Promise<OrderDto[]> {
+    const customerIds = [...new Set(rows.map((r) => r.customerId))];
+    const bookingIds = rows.flatMap((r) => r.bookings.map((b) => b.id));
+    const [users, payments] = await Promise.all([
+      this.prisma.user.findMany({ where: { id: { in: customerIds } }, select: { id: true, name: true, phone: true } }),
+      this.prisma.payment.findMany({ where: { bookingId: { in: bookingIds } }, orderBy: { createdAt: 'asc' } }),
+    ]);
+    const userById = new Map(users.map((u) => [u.id, u]));
+    return rows.map((o) => {
+      const own = new Set(o.bookings.map((b) => b.id));
+      const total = orderTotal(o.bookings);
+      const paid = o.bookings.reduce((s, b) => s.add(b.paidAmount), ZERO);
+      const outstanding = o.bookings
+        .filter((b) => PAYABLE_BOOKING_STATUSES.includes(b.status))
+        .reduce((s, b) => s.add(Prisma.Decimal.max(b.totalPayable.sub(b.paidAmount), 0)), ZERO);
+      const credited = o.creditNotes.reduce((s, c) => s.add(c.amount), ZERO);
+      const allCancelled = o.bookings.length > 0 && o.bookings.every((b) => b.status === 'CANCELLED' || b.status === 'NO_SHOW');
+      const status: OrderDto['status'] = allCancelled ? 'CANCELLED' : outstanding.lte(0) && total.gt(0) ? 'PAID' : paid.gt(0) ? 'PARTIALLY_PAID' : 'UNPAID';
+      const u = userById.get(o.customerId);
+      return {
+        id: o.id,
+        number: o.number + ORDER_NUMBER_OFFSET,
+        customer: u ? { id: u.id, name: u.name, phone: u.phone } : null,
+        source: o.source,
+        createdAt: o.createdAt.toISOString(),
+        status,
+        totals: { total: moneyToApi(total), paid: moneyToApi(paid), outstanding: moneyToApi(outstanding), credited: moneyToApi(credited) },
+        bookings: o.bookings.map((b) => ({
+          id: b.id, serviceNameAr: b.serviceNameAr, date: fromDbDate(b.date), startTime: b.startTime, status: b.status,
+          staffName: b.staff?.nameAr ?? null, totalPayable: moneyToApi(b.totalPayable), paidAmount: moneyToApi(b.paidAmount), paymentStatus: b.paymentStatus,
+        })),
+        payments: payments.filter((p) => own.has(p.bookingId)).map((p) => ({
+          id: p.id, bookingId: p.bookingId, method: p.method, amount: moneyToApi(p.amount), status: p.status, createdAt: p.createdAt.toISOString(), orderShare: p.orderId === o.id,
+        })),
+        invoice: o.invoiceNumber !== null && o.invoiceIssuedAt && o.invoiceTotal !== null
+          ? { number: o.invoiceNumber, issuedAt: o.invoiceIssuedAt.toISOString(), total: moneyToApi(o.invoiceTotal) } : null,
+        creditNotes: o.creditNotes.map((c) => ({ id: c.id, number: c.number, amount: moneyToApi(c.amount), reason: c.reason, createdAt: c.createdAt.toISOString() })),
+      };
+    });
+  }
+}
+
+/** Splits an amount over open balances in the given order (oldest visit first); never more than each balance. */
+export function allocateOldestFirst(open: { id: string; open: Prisma.Decimal }[], amount: Prisma.Decimal): { id: string; amount: Prisma.Decimal }[] {
+  const out: { id: string; amount: Prisma.Decimal }[] = [];
+  let left = amount;
+  for (const o of open) {
+    if (left.lte(0)) break;
+    if (o.open.lte(0)) continue;
+    const share = Prisma.Decimal.min(left, o.open);
+    out.push({ id: o.id, amount: share });
+    left = left.sub(share);
+  }
+  return out;
+}
+
+/** Order total: every booking that still counts (cancelled / no-show visits are not charged here). */
+export function orderTotal(bookings: { status: string; totalPayable: Prisma.Decimal }[]): Prisma.Decimal {
+  return bookings.filter((b) => b.status !== 'CANCELLED' && b.status !== 'NO_SHOW').reduce((s, b) => s.add(b.totalPayable), ZERO);
+}
+
+const orderNotFound = () => new AppException(ErrorCode.ORDER_NOT_FOUND, HttpStatus.NOT_FOUND);

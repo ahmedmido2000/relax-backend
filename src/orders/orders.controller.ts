@@ -1,0 +1,70 @@
+import { Body, Controller, Get, HttpCode, Module, Param, Post, Query } from '@nestjs/common';
+import { ApiTags } from '@nestjs/swagger';
+import { CurrentUser, Roles, type AuthUser } from '../auth/auth.decorators.js';
+import { BookingsModule } from '../bookings/bookings.module.js';
+import { ApiAuthErrors } from '../common/swagger.js';
+import { PaymentsModule } from '../payments/payments.module.js';
+import { Permissions } from '../rbac/permissions.decorator.js';
+import { AdminCheckoutOrderDto, CheckoutOrderDto, CreditNoteInputDto, OrderQueryDto, PayOrderDto, type OrderDto } from './orders.dto.js';
+import { OrdersService } from './orders.service.js';
+
+/** Stage 8: one order, several bookings (dashboard). */
+@ApiTags('orders')
+@ApiAuthErrors()
+@Roles('ADMIN')
+@Controller('orders')
+export class OrdersController {
+  constructor(private readonly orders: OrdersService) {}
+
+  @Permissions('bookings:read')
+  @Get()
+  list(@Query() q: OrderQueryDto): Promise<OrderDto[]> { return this.orders.list(q); }
+
+  @Permissions('bookings:read')
+  @Get(':id')
+  get(@Param('id') id: string): Promise<OrderDto> { return this.orders.get(id); }
+
+  /** Several visits for one customer in one transaction (all or nothing). */
+  @Permissions('bookings:create')
+  @Post()
+  create(@CurrentUser() user: AuthUser, @Body() dto: AdminCheckoutOrderDto): Promise<OrderDto> { return this.orders.adminCheckout(user, dto); }
+
+  @Permissions('payments:confirm')
+  @Post(':id/payments')
+  pay(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: PayOrderDto): Promise<OrderDto> { return this.orders.pay(user, id, dto); }
+
+  @Permissions('payments:confirm')
+  @Post(':id/invoice')
+  @HttpCode(200)
+  invoice(@CurrentUser() user: AuthUser, @Param('id') id: string): Promise<OrderDto> { return this.orders.issueInvoice(user, id); }
+
+  @Permissions('payments:confirm')
+  @Post(':id/credit-notes')
+  creditNote(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: CreditNoteInputDto): Promise<OrderDto> { return this.orders.creditNote(user, id, dto); }
+}
+
+/** Stage 8: the customer's checkout and her own orders. */
+@ApiTags('orders')
+@ApiAuthErrors()
+@Roles('CLIENT')
+@Controller('me/orders')
+export class MyOrdersController {
+  constructor(private readonly orders: OrdersService) {}
+
+  @Get()
+  list(@CurrentUser() user: AuthUser): Promise<OrderDto[]> { return this.orders.listOwn(user.id); }
+
+  @Get(':id')
+  get(@CurrentUser() user: AuthUser, @Param('id') id: string): Promise<OrderDto> { return this.orders.getOwn(user.id, id); }
+
+  /** Several visits in one request, one transaction (all or nothing). */
+  @Post()
+  checkout(@CurrentUser() user: AuthUser, @Body() dto: CheckoutOrderDto): Promise<OrderDto> { return this.orders.checkout(user, dto); }
+}
+
+@Module({
+  imports: [BookingsModule, PaymentsModule],
+  controllers: [OrdersController, MyOrdersController],
+  providers: [OrdersService],
+})
+export class OrdersModule {}

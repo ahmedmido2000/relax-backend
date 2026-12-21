@@ -553,6 +553,9 @@ enum BookingStatus {
 model Booking {
   id                     String               @id @default(cuid())
   customerId             String               @map("customer_id")
+  /// Stage 8: the order this visit belongs to (null for bookings made before orders existed; never backfilled).
+  orderId                String?              @map("order_id")
+  order                  Order?               @relation(fields: [orderId], references: [id], onDelete: Restrict)
   branchId               String               @map("branch_id")
   serviceId              String               @map("service_id")
   /// Slice 2: a package booking (one visit, the package's own price and duration). serviceId is then the package's
@@ -704,6 +707,9 @@ model Payment {
   updatedAt        DateTime      @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   booking Booking @relation(fields: [bookingId], references: [id], onDelete: Restrict)
+  /// Stage 8: set when this row is one share of an order payment (the amount was split across the order's bookings).
+  orderId          String?       @map("order_id")
+  order            Order?        @relation(fields: [orderId], references: [id], onDelete: Restrict)
 
   walletTransaction  WalletTransaction?
   loyaltyTransaction LoyaltyTransaction?
@@ -1605,4 +1611,51 @@ model DeliveryZone {
 
   @@index([branchId])
   @@map("delivery_zones")
+}
+
+// ───────────── Stage 8: orders (one order, several bookings) ─────────────
+
+/// One checkout. Each booking keeps its own price, specialist, time, status and commission; the order's totals are
+/// always summed by the server from its bookings (nothing is stored twice). One invoice per order: once issued it is
+/// locked (no bookings are added) and later corrections are credit notes.
+model Order {
+  id              String    @id @default(cuid())
+  /// Human number shown to customers and staff (#1001, #1002, ...).
+  number          Int       @unique @default(autoincrement())
+  customerId      String    @map("customer_id")
+  /// Retry key of the checkout request (a lost response returns the same order).
+  requestKey      String?   @map("request_key")
+  source          BookingSource @default(WEBSITE)
+  createdByUserId String?   @map("created_by_user_id")
+  invoiceNumber   Int?      @unique @map("invoice_number")
+  invoiceIssuedAt DateTime? @map("invoice_issued_at") @db.Timestamptz(3)
+  invoiceIssuedByUserId String? @map("invoice_issued_by_user_id")
+  /// Order total at the moment the invoice was issued (credit notes are capped by it).
+  invoiceTotal    Decimal?  @map("invoice_total") @db.Decimal(12, 2)
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  bookings    Booking[]
+  payments    Payment[]
+  creditNotes CreditNote[]
+
+  @@unique([customerId, requestKey])
+  @@index([customerId, createdAt])
+  @@map("orders")
+}
+
+/// Stage 8: a correction to an issued invoice (never edits the invoice itself). Numbered on its own sequence.
+model CreditNote {
+  id              String   @id @default(cuid())
+  number          Int      @unique @default(autoincrement())
+  orderId         String   @map("order_id")
+  /// SAR, VAT-inclusive, > 0 and at most the invoice total minus earlier credit notes.
+  amount          Decimal  @db.Decimal(12, 2)
+  reason          String
+  createdByUserId String   @map("created_by_user_id")
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  order Order @relation(fields: [orderId], references: [id], onDelete: Restrict)
+
+  @@index([orderId])
+  @@map("credit_notes")
 }

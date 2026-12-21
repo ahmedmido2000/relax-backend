@@ -1,0 +1,33 @@
+/** Stage 8: pure order rules (payment split oldest-first, order total). The full flow is checked live against the API. */
+import assert from 'node:assert/strict';
+import { Prisma } from '../src/generated/prisma/client.js';
+import { allocateOldestFirst, orderTotal } from '../src/orders/orders.service.js';
+
+const D = (v: number | string) => new Prisma.Decimal(v);
+const plain = (r: { id: string; amount: Prisma.Decimal }[]) => r.map((x) => [x.id, x.amount.toFixed(2)]);
+let passed = 0;
+const check = (name: string, fn: () => void) => { fn(); passed++; console.log(`  ok  ${name}`); };
+
+check('fills the oldest visit first, then the next', () => {
+  assert.deepEqual(plain(allocateOldestFirst([{ id: 'a', open: D(100) }, { id: 'b', open: D(250) }], D(180))), [['a', '100.00'], ['b', '80.00']]);
+});
+check('exact total pays everything, nothing more', () => {
+  assert.deepEqual(plain(allocateOldestFirst([{ id: 'a', open: D('99.50') }, { id: 'b', open: D('0.50') }], D(100))), [['a', '99.50'], ['b', '0.50']]);
+});
+check('a small amount stays on the first visit', () => {
+  assert.deepEqual(plain(allocateOldestFirst([{ id: 'a', open: D(100) }, { id: 'b', open: D(100) }], D('0.01'))), [['a', '0.01']]);
+});
+check('settled visits are skipped', () => {
+  assert.deepEqual(plain(allocateOldestFirst([{ id: 'a', open: D(0) }, { id: 'b', open: D(40) }], D(40))), [['b', '40.00']]);
+});
+check('shares never exceed the amount', () => {
+  const r = allocateOldestFirst([{ id: 'a', open: D(30) }, { id: 'b', open: D(30) }, { id: 'c', open: D(30) }], D(70));
+  assert.equal(r.reduce((s, x) => s.add(x.amount), D(0)).toFixed(2), '70.00');
+});
+check('order total leaves out cancelled and no-show visits', () => {
+  assert.equal(orderTotal([
+    { status: 'CONFIRMED', totalPayable: D(200) }, { status: 'CANCELLED', totalPayable: D(300) },
+    { status: 'NO_SHOW', totalPayable: D(50) }, { status: 'COMPLETED', totalPayable: D('99.99') },
+  ]).toFixed(2), '299.99');
+});
+console.log(`orders: ${passed} checks passed`);

@@ -249,7 +249,23 @@ export class PaymentsService {
     }
     const amount = moneyFromApi(dto.amount);
     const reference = dto.reference?.trim() || null;
-    const result = await this.prisma.$transaction(async (tx) => {
+    const result = await this.prisma.$transaction((tx) => this.recordInTx(tx, actor, { bookingId: dto.bookingId, method: dto.method, amount, reference }, scope, now));
+    await this.notifier?.email(result.event); // only after the commit
+    return this.get(result.id);
+  }
+
+  /**
+   * Stage 8: the body of record(), inside the caller's transaction (an order payment records one share per booking,
+   * all in one transaction). Locks the booking row; the caller sends result.event by email after its commit.
+   */
+  async recordInTx(
+    tx: Tx, actor: AuthUser,
+    input: { bookingId: string; method: RecordPaymentDto['method']; amount: Prisma.Decimal; reference: string | null; orderId?: string },
+    scope: BranchScope = 'ALL', now: Date = new Date(),
+  ): Promise<{ id: string; event: CustomerEvent }> {
+    const { amount, reference } = input;
+    const dto = { bookingId: input.bookingId, method: input.method };
+    {
       const booking = await this.lockBooking(tx, dto.bookingId);
       // Branch-scoped admin: a booking outside her branches gets the same answer as a missing one.
       if (scope !== 'ALL' && !(booking.branchId && scope.includes(booking.branchId))) throw bookingNotFound();
@@ -264,7 +280,7 @@ export class PaymentsService {
       const created = await tx.payment.create({
         data: {
           bookingId: booking.id, customerId: booking.customerId, method: dto.method, amount, reference,
-          status: 'CONFIRMED', reviewedAt: now, reviewedByUserId: actor.id,
+          status: 'CONFIRMED', reviewedAt: now, reviewedByUserId: actor.id, orderId: input.orderId ?? null,
         },
       });
       const confirmed = await this.applyConfirmedPayments(tx, booking);
@@ -273,17 +289,21 @@ export class PaymentsService {
         action: 'PAYMENT_RECORDED',
         entityType: 'PAYMENT',
         entityId: created.id,
-        after: { bookingId: booking.id, method: dto.method, amount: moneyToApi(amount), bookingPaidAmount: moneyToApi(confirmed) },
+        after: { bookingId: booking.id, method: dto.method, amount: moneyToApi(amount), bookingPaidAmount: moneyToApi(confirmed), ...(input.orderId ? { orderId: input.orderId } : {}) },
       });
       await creditLoyaltyIfEarned(tx, this.audit, booking.id, actor.id);
       await earnCommissionIfEligible(tx, this.audit, booking.id, actor.id);
       const ev = paymentEvent('PAYMENT_CONFIRMED', created, booking);
       await this.notifier?.record(tx, ev);
       return { id: created.id, event: ev };
-    });
-    await this.notifier?.email(result.event); // only after the commit
-    return this.get(result.id);
+    }
   }
+
+  /** Stage 8: sends a confirmed-payment email (after the caller's commit). */
+  async emailEvent(ev: CustomerEvent): Promise<void> { await this.notifier?.email(ev); }
+
+  /** Stage 8: locks a booking row (orders lock all of an order's bookings in id order before allocating). */
+  lock(tx: Tx, bookingId: string): Promise<Booking> { return this.lockBooking(tx, bookingId); }
 
   /** PENDING -> CONFIRMED once; recomputes the booking's paid amount and payment status. */
   async confirm(actor: AuthUser, id: string, now: Date = new Date()): Promise<AdminPaymentDto> {
