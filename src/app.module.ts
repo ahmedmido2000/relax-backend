@@ -1,4 +1,6 @@
 import { WhatsAppModule } from './whatsapp/whatsapp.module.js';
+import { CampaignsModule } from './campaigns/campaigns.module.js';
+import { MessagingModule } from './messaging/messaging.service.js';
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { APP_FILTER, APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
@@ -45,6 +47,8 @@ import { JobsModule } from './jobs/jobs.module.js';
 @Module({
   imports: [
     WhatsAppModule,
+    MessagingModule,
+    CampaignsModule,
     ConfigModule.forRoot({ isGlobal: true, validate: validateEnv }),
     // Strict limits count in Postgres (shared by every serverless instance); see common/rate-limit-storage.ts.
     ThrottlerModule.forRootAsync({

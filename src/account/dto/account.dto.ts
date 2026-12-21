@@ -19,6 +19,10 @@ export class UpdateProfileDto {
   @ApiPropertyOptional({ example: 'noura@example.com', description: 'Only for an account without an email (signed up by mobile); an existing email is not changed here' })
   @IsOptional() @Trim() @IsEmail() @MaxLength(254)
   email?: string;
+
+  @ApiPropertyOptional({ description: 'true = no marketing campaigns (booking notifications still arrive)' })
+  @IsOptional() @IsBoolean()
+  marketingOptOut?: boolean;
 }
 
 /** DELETE /me: the current password confirms the deletion. */

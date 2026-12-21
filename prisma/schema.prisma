@@ -22,6 +22,8 @@ enum UserRole {
 }
 
 model User {
+  /// Customer asked not to receive campaigns (service notifications still go out).
+  marketingOptOut Boolean @default(false) @map("marketing_opt_out")
   id                 String    @id @default(cuid())
   cartSnapshot       CartSnapshot?
   sessionPacks       SessionPack[]
@@ -1266,6 +1268,10 @@ model NotificationTemplate {
   enabled         Boolean  @default(true)
   /// WhatsApp Lite channel for this event (needs `enabled` too).
   whatsappEnabled Boolean  @default(true) @map("whatsapp_enabled")
+  /// SMS channel for this event (sent only when an SMS provider is configured).
+  smsEnabled      Boolean  @default(false) @map("sms_enabled")
+  /// Official WhatsApp (Cloud API) for this event (sent only when configured).
+  whatsappCloudEnabled Boolean @default(false) @map("whatsapp_cloud_enabled")
   titleAr         String?  @map("title_ar")
   bodyAr          String?  @map("body_ar")
   titleEn         String?  @map("title_en")
@@ -1506,4 +1512,69 @@ model CartSnapshot {
 
   @@index([updatedAt])
   @@map("cart_snapshots")
+}
+
+// ───────────── Messaging (SMS, official WhatsApp) ─────────────
+
+/// One outgoing SMS / WhatsApp Cloud message (no message text stored; the phone is kept masked).
+model MessageLog {
+  id         String    @id @default(cuid())
+  /// SMS | WHATSAPP_CLOUD | WHATSAPP_LITE
+  channel    String    @db.VarChar(20)
+  /// Template key (BOOKING_CONFIRMED…) or CAMPAIGN.
+  kind       String    @db.VarChar(40)
+  userId     String?   @map("user_id")
+  campaignId String?   @map("campaign_id")
+  /// Masked recipient: last 4 digits only.
+  toMasked   String    @map("to_masked") @db.VarChar(20)
+  /// SENT | FAILED | NOT_CONFIGURED | REDIRECTED
+  status     String    @db.VarChar(20)
+  error      String?   @db.VarChar(200)
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([createdAt])
+  @@index([campaignId])
+  @@map("message_logs")
+}
+
+// ───────────── Campaigns ─────────────
+
+/// A one-off marketing message to a customer audience (segment / city / booked service).
+model Campaign {
+  id              String    @id @default(cuid())
+  name            String
+  /// APP | WHATSAPP_LITE | SMS | WHATSAPP_CLOUD
+  channel         String    @db.VarChar(20)
+  /// { segment?, cityId?, serviceId? } (all given filters must match).
+  audience        Json
+  bodyAr          String    @map("body_ar")
+  bodyEn          String?   @map("body_en")
+  /// SCHEDULED | SENDING | SENT | CANCELLED
+  status          String    @db.VarChar(20)
+  scheduledAt     DateTime  @map("scheduled_at") @db.Timestamptz(3)
+  sentAt          DateTime? @map("sent_at") @db.Timestamptz(3)
+  recipientsCount Int       @default(0) @map("recipients_count")
+  sentCount       Int       @default(0) @map("sent_count")
+  failedCount     Int       @default(0) @map("failed_count")
+  createdByUserId String?   @map("created_by_user_id")
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  recipients CampaignRecipient[]
+
+  @@index([status, scheduledAt])
+  @@map("campaigns")
+}
+
+model CampaignRecipient {
+  campaignId String   @map("campaign_id")
+  userId     String   @map("user_id")
+  /// SENT | FAILED | NOT_CONFIGURED | REDIRECTED
+  status     String   @db.VarChar(20)
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  campaign Campaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+
+  @@id([campaignId, userId])
+  @@index([userId])
+  @@map("campaign_recipients")
 }

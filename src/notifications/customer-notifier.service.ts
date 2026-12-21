@@ -6,6 +6,7 @@ import { PrismaService } from '../prisma/prisma.service.js';
 import { NotificationsService } from './notifications.service.js';
 import { DEFAULT_TEMPLATES, fillTemplate, type TemplateText } from './notification-templates.js';
 import { NotificationTemplatesService } from './notification-templates.service.js';
+import { MessagingService } from '../messaging/messaging.service.js';
 import { WhatsAppService } from '../whatsapp/whatsapp.service.js';
 
 /** Customer-facing lifecycle events (P7). Staff notifications (W2) are separate and unchanged. */
@@ -110,6 +111,8 @@ export class CustomerNotifier {
     @Optional() private readonly templates?: NotificationTemplatesService,
     /** WhatsApp Lite (optional; skipped when not linked). */
     @Optional() private readonly whatsapp?: WhatsAppService,
+    /** SMS and official WhatsApp (optional; idle until the client's keys are set). */
+    @Optional() private readonly messaging?: MessagingService,
   ) {}
 
   async record(tx: Db, event: CustomerEvent): Promise<void> {
@@ -140,6 +143,14 @@ export class CustomerNotifier {
           ? customerMessageEn(event, await englishServiceName(this.prisma, event), t)
           : (({ titleAr, bodyAr }) => ({ title: titleAr, body: bodyAr }))(customerMessage(event, t));
         this.whatsapp.enqueue(user.phone, `*${msg.title}*\n${msg.body}`);
+      }
+      if (this.messaging && user.phone && (t?.smsEnabled || t?.whatsappCloudEnabled)) {
+        const msg = locale === 'en'
+          ? customerMessageEn(event, await englishServiceName(this.prisma, event), t)
+          : (({ titleAr, bodyAr }) => ({ title: titleAr, body: bodyAr }))(customerMessage(event, t));
+        const text = `${msg.title}\n${msg.body}`;
+        if (t?.smsEnabled) await this.messaging.send({ channel: 'SMS', to: user.phone, text, kind: event.kind, userId: user.id });
+        if (t?.whatsappCloudEnabled) await this.messaging.send({ channel: 'WHATSAPP_CLOUD', to: user.phone, text, kind: event.kind, userId: user.id });
       }
       if (!this.mail.sendNotification || !user.email || !user.emailVerifiedAt) return;
       if (locale === 'en') {

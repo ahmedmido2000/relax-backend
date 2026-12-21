@@ -12,6 +12,9 @@ export interface EffectiveTemplate extends Partial<TemplateText> {
   enabled: boolean;
   /** WhatsApp Lite for this event (only when `enabled`). */
   whatsappEnabled: boolean;
+  /** SMS / official WhatsApp for this event (sent only when the provider is configured). */
+  smsEnabled: boolean;
+  whatsappCloudEnabled: boolean;
   reminderMinutes: number;
 }
 
@@ -21,6 +24,8 @@ export interface NotificationTemplateDto {
   labelEn: string;
   enabled: boolean;
   whatsappEnabled: boolean;
+  smsEnabled: boolean;
+  whatsappCloudEnabled: boolean;
   /** Some text was changed from the dashboard. */
   customized: boolean;
   placeholders: string[];
@@ -38,6 +43,8 @@ export interface NotificationTemplateDto {
 export interface UpdateTemplateInput {
   enabled?: boolean;
   whatsappEnabled?: boolean;
+  smsEnabled?: boolean;
+  whatsappCloudEnabled?: boolean;
   /** null or empty = back to the built-in text. */
   titleAr?: string | null;
   bodyAr?: string | null;
@@ -68,6 +75,8 @@ export class NotificationTemplatesService {
     return {
       enabled: r?.enabled ?? true,
       whatsappEnabled: r?.whatsappEnabled ?? true,
+      smsEnabled: r?.smsEnabled ?? false,
+      whatsappCloudEnabled: r?.whatsappCloudEnabled ?? false,
       titleAr: r?.titleAr ?? undefined,
       bodyAr: r?.bodyAr ?? undefined,
       titleEn: r?.titleEn ?? undefined,
@@ -87,6 +96,8 @@ export class NotificationTemplatesService {
         labelEn: m.labelEn,
         enabled: r?.enabled ?? true,
         whatsappEnabled: r?.whatsappEnabled ?? true,
+        smsEnabled: r?.smsEnabled ?? false,
+        whatsappCloudEnabled: r?.whatsappCloudEnabled ?? false,
         customized: !!(r?.titleAr || r?.bodyAr || r?.titleEn || r?.bodyEn),
         placeholders: m.placeholders,
         titleAr: r?.titleAr || d.titleAr,
@@ -106,6 +117,8 @@ export class NotificationTemplatesService {
     const data = {
       ...(input.enabled !== undefined ? { enabled: input.enabled } : {}),
       ...(input.whatsappEnabled !== undefined ? { whatsappEnabled: input.whatsappEnabled } : {}),
+      ...(input.smsEnabled !== undefined ? { smsEnabled: input.smsEnabled } : {}),
+      ...(input.whatsappCloudEnabled !== undefined ? { whatsappCloudEnabled: input.whatsappCloudEnabled } : {}),
       ...(input.titleAr !== undefined ? { titleAr: clean(input.titleAr) } : {}),
       ...(input.bodyAr !== undefined ? { bodyAr: clean(input.bodyAr) } : {}),
       ...(input.titleEn !== undefined ? { titleEn: clean(input.titleEn) } : {}),

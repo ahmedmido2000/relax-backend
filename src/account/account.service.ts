@@ -52,10 +52,10 @@ export class AccountService {
     const phoneVerifiedReset = phone !== undefined && phone !== current.phone && current.emailVerifiedAt ? { phoneVerifiedAt: null } : {};
     try {
       const user = await this.prisma.$transaction(async (tx) => {
-        const updated = await tx.user.update({ where: { id: userId }, data: { name: dto.name, phone, ...(email ? { email } : {}), ...phoneVerifiedReset } });
+        const updated = await tx.user.update({ where: { id: userId }, data: { name: dto.name, phone, marketingOptOut: dto.marketingOptOut, ...(email ? { email } : {}), ...phoneVerifiedReset } });
         await this.audit.record(tx, {
           actorUserId: userId, action: 'CUSTOMER_PROFILE_UPDATED', entityType: 'USER', entityId: userId,
-          after: { nameChanged: dto.name !== undefined, phoneChanged: dto.phone !== undefined, emailAdded: Boolean(email) },
+          after: { nameChanged: dto.name !== undefined, phoneChanged: dto.phone !== undefined, emailAdded: Boolean(email), ...(dto.marketingOptOut !== undefined ? { marketingOptOut: dto.marketingOptOut } : {}) },
         });
         return updated;
       });

@@ -14,6 +14,8 @@ export class AuthUserDto {
   emailVerified!: boolean;
   @ApiProperty({ description: 'True once the mobile was verified with a sign-in code' })
   phoneVerified!: boolean;
+  @ApiProperty({ description: 'Customer turned off marketing campaigns' })
+  marketingOptOut!: boolean;
 }
 
 /** What the browser receives: the token itself travels only in the httpOnly session cookie. */

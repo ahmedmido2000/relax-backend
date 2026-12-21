@@ -149,5 +149,6 @@ export function toAuthUser(user: User): AuthUserDto {
     mustChangePassword: user.mustChangePassword,
     emailVerified: Boolean(user.emailVerifiedAt),
     phoneVerified: Boolean(user.phoneVerifiedAt),
+    marketingOptOut: user.marketingOptOut,
   };
 }
