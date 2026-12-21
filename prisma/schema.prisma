@@ -23,6 +23,8 @@ enum UserRole {
 
 model User {
   id                 String    @id @default(cuid())
+  cartSnapshot       CartSnapshot?
+  sessionPacks       SessionPack[]
   name               String
   email              String?   @unique
   phone              String?   @unique
@@ -198,6 +200,7 @@ model ServiceCategory {
 }
 
 model Service {
+  sessionPlans SessionPlan[]
   id                 String    @id @default(cuid())
   slug               String    @unique
   categoryId         String    @map("category_id")
@@ -662,6 +665,8 @@ enum PaymentMethod {
   WALLET
   /// F6: paid with loyalty points at pointValueSar each (confirmed immediately).
   LOYALTY_POINTS
+  /// A session from a prepaid session pack (confirmed immediately; restored if the booking is cancelled).
+  SESSION_PACK
   /// Payment link: paid online through the payment gateway (confirmed by the gateway, never by the client).
   ONLINE
 }
@@ -780,6 +785,13 @@ model AutomaticDiscount {
   minEligibleAmount Decimal?     @map("min_eligible_amount") @db.Decimal(12, 2)
   /// Cap on the computed discount (SAR); null = none.
   maxDiscountAmount Decimal?     @map("max_discount_amount") @db.Decimal(12, 2)
+  /// Period offer targeting. Empty = every service. The order gets the discount when it includes one of them.
+  serviceIds        String[]     @default([]) @map("service_ids")
+  /// 0 = Sunday … 6 = Saturday (Riyadh). Empty = every day.
+  weekdays          Int[]        @default([])
+  /// Visit start time window "HH:mm" (start inclusive, end exclusive). Both null = any time.
+  fromTime          String?      @map("from_time") @db.VarChar(5)
+  toTime            String?      @map("to_time") @db.VarChar(5)
   createdAt         DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt         DateTime     @updatedAt @map("updated_at") @db.Timestamptz(3)
 
@@ -1416,4 +1428,82 @@ model CommissionAdjustment {
 
   @@index([staffId, createdAt])
   @@map("commission_adjustments")
+}
+
+// ───────────── Prepaid session packs ─────────────
+
+/// What the spa sells: N sessions of one service, valid for some days after purchase.
+model SessionPlan {
+  id           String   @id @default(cuid())
+  nameAr       String   @map("name_ar")
+  serviceId    String   @map("service_id")
+  sessions     Int
+  price        Decimal  @db.Decimal(12, 2)
+  validityDays Int      @map("validity_days")
+  active       Boolean  @default(true)
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  service Service       @relation(fields: [serviceId], references: [id], onDelete: Restrict)
+  packs   SessionPack[]
+
+  @@map("session_plans")
+}
+
+/// A pack a customer bought (snapshot of the plan at sale).
+model SessionPack {
+  id            String        @id @default(cuid())
+  customerId    String        @map("customer_id")
+  planId        String        @map("plan_id")
+  serviceId     String        @map("service_id")
+  nameAr        String        @map("name_ar")
+  sessionsTotal Int           @map("sessions_total")
+  sessionsUsed  Int           @default(0) @map("sessions_used")
+  price         Decimal       @db.Decimal(12, 2)
+  /// How the customer paid for the pack (CASH, CARD, BANK_TRANSFER), and the receipt reference.
+  paidMethod    PaymentMethod @map("paid_method")
+  reference     String?
+  expiresAt     DateTime      @map("expires_at") @db.Timestamptz(3)
+  soldByUserId  String        @map("sold_by_user_id")
+  cancelledAt   DateTime?     @map("cancelled_at") @db.Timestamptz(3)
+  createdAt     DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  customer User           @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  plan     SessionPlan    @relation(fields: [planId], references: [id], onDelete: Restrict)
+  uses     SessionPackUse[]
+
+  @@index([customerId])
+  @@map("session_packs")
+}
+
+/// One session used on one booking (paid by a SESSION_PACK payment). Reversed when the booking is cancelled.
+model SessionPackUse {
+  id         String    @id @default(cuid())
+  packId     String    @map("pack_id")
+  bookingId  String    @map("booking_id")
+  paymentId  String    @unique @map("payment_id")
+  reversedAt DateTime? @map("reversed_at") @db.Timestamptz(3)
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  pack SessionPack @relation(fields: [packId], references: [id], onDelete: Restrict)
+
+  @@index([bookingId])
+  @@map("session_pack_uses")
+}
+
+// ───────────── Abandoned carts ─────────────
+
+/// The signed-in customer's cart as last seen on the site (one row per customer; deleted when emptied).
+model CartSnapshot {
+  userId      String    @id @map("user_id")
+  /// [{ type: SERVICE|PACKAGE, itemId, addonIds, quantity }] (ids only; prices are read live).
+  items       Json
+  itemCount   Int       @map("item_count")
+  updatedAt   DateTime  @map("updated_at") @db.Timestamptz(3)
+  contactedAt DateTime? @map("contacted_at") @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([updatedAt])
+  @@map("cart_snapshots")
 }

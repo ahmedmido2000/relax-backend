@@ -76,9 +76,21 @@ export function automaticDiscountDefinition(a: AutomaticDiscount): AutomaticDisc
  * F4: the active automatic discounts, oldest first (the engine gives ties among automatic discounts to the first one
  * listed). Dates and minimums are evaluated by the engine. No usage limits, so nothing is locked or counted.
  */
-export async function loadAutomaticDiscounts(db: Db): Promise<AutomaticDiscountDefinition[]> {
+export async function loadAutomaticDiscounts(db: Db, visit?: OfferVisit): Promise<AutomaticDiscountDefinition[]> {
   const rows = await db.automaticDiscount.findMany({ where: { active: true }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] });
-  return rows.map(automaticDiscountDefinition);
+  return rows.filter((r) => !visit || offerMatchesVisit(r, visit)).map(automaticDiscountDefinition);
+}
+
+/** What a period offer looks at: the services in the order and when the visit starts (Riyadh). */
+export interface OfferVisit { serviceIds: string[]; date: string; startTime: string }
+
+/** Period offer targeting: services (any of them in the order), weekday, and start-time window. Empty = no limit. */
+export function offerMatchesVisit(row: { serviceIds?: string[]; weekdays?: number[]; fromTime?: string | null; toTime?: string | null }, v: OfferVisit): boolean {
+  const r = { serviceIds: row.serviceIds ?? [], weekdays: row.weekdays ?? [], fromTime: row.fromTime ?? null, toTime: row.toTime ?? null };
+  if (r.serviceIds.length && !v.serviceIds.some((id) => r.serviceIds.includes(id))) return false;
+  if (r.weekdays.length && !r.weekdays.includes(new Date(`${v.date}T12:00:00Z`).getUTCDay())) return false;
+  if (r.fromTime && r.toTime && !(v.startTime >= r.fromTime && v.startTime < r.toTime)) return false;
+  return true;
 }
 
 /** When a coupon was requested, it must be the discount the engine selected; otherwise refuse with its reason. */

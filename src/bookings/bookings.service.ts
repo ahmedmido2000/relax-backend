@@ -230,7 +230,7 @@ export class BookingsService {
     const cat = await this.catalog(dto);
     const coupon = dto.couponCode ? await loadCoupon(this.prisma, dto.couponCode, customer.id, false) : null;
     if (dto.couponCode && !coupon) throw couponNotApplicable('NOT_FOUND');
-    const p = this.price(cat, coupon, cat.packageId ? [] : await loadAutomaticDiscounts(this.prisma), now);
+    const p = this.price(cat, coupon, cat.packageId ? [] : await loadAutomaticDiscounts(this.prisma, { serviceIds: [cat.service.id, ...cat.extras.map((e) => e.serviceId)], date: dto.date, startTime: dto.startTime }), now);
     return { endTime: cat.endTime, durationMinutes: cat.durationMinutes, pricing: toPricingDto(p, coupon?.row.code ?? null) };
   }
 
@@ -311,7 +311,7 @@ export class BookingsService {
       const coupon = dto.couponCode ? await loadCoupon(tx, dto.couponCode, customer.id, true) : null;
       if (dto.couponCode && !coupon) throw couponNotApplicable('NOT_FOUND');
       // F4: active automatic discounts are read in the same transaction (no usage limits, so no lock is needed).
-      const p = this.price(cat, coupon, cat.packageId ? [] : await loadAutomaticDiscounts(tx), now);
+      const p = this.price(cat, coupon, cat.packageId ? [] : await loadAutomaticDiscounts(tx, { serviceIds: [cat.service.id, ...cat.extras.map((e) => e.serviceId)], date: dto.date, startTime: dto.startTime }), now);
       await this.assertBranchRoom(tx, branch.id, dto.date, undefined);
       for (const staffId of candidates) {
         await tx.$queryRaw`SELECT id FROM staff WHERE id = ${staffId} FOR UPDATE`;

@@ -1,6 +1,6 @@
 import { ApiProperty, ApiPropertyOptional, PartialType } from '@nestjs/swagger';
 import { Transform } from 'class-transformer';
-import { IsBoolean, IsIn, IsNumber, IsOptional, IsString, Matches, Max, MaxLength, Min, MinLength } from 'class-validator';
+import { ArrayMaxSize, IsArray, IsBoolean, IsIn, IsInt, IsNumber, IsOptional, IsString, Matches, Max, MaxLength, Min, MinLength } from 'class-validator';
 import { Trim } from '../../common/validation.js';
 import { COUPON_KINDS, type CouponKind } from '../../coupons/dto/coupon.dto.js';
 import { MAX_MONEY_SAR } from '../../pricing/pricing-engine.js';
@@ -31,6 +31,14 @@ export class CreateAutomaticDiscountDto {
 
   @ApiPropertyOptional({ type: Number, nullable: true, description: 'Cap on the discount (SAR)' })
   @IsOptional() @IsNumber({ maxDecimalPlaces: 2 }) @Min(0.01) @Max(MAX_MONEY_SAR) maxDiscountAmount?: number | null;
+
+  /** Period offer: only orders that include one of these services (empty = all). */
+  @ApiPropertyOptional({ type: [String] }) @IsOptional() @IsArray() @ArrayMaxSize(200) @IsString({ each: true }) @MaxLength(100, { each: true }) serviceIds?: string[];
+  /** 0 = Sunday … 6 = Saturday (empty = every day). */
+  @ApiPropertyOptional({ type: [Number] }) @IsOptional() @IsArray() @ArrayMaxSize(7) @IsInt({ each: true }) @Min(0, { each: true }) @Max(6, { each: true }) weekdays?: number[];
+  /** Visit start between fromTime (inclusive) and toTime (exclusive), "HH:mm". Both or neither. */
+  @ApiPropertyOptional({ type: String, nullable: true, example: '10:00' }) @IsOptional() @Matches(/^([01]\d|2[0-3]):[0-5]\d$/) fromTime?: string | null;
+  @ApiPropertyOptional({ type: String, nullable: true, example: '14:00' }) @IsOptional() @Matches(/^([01]\d|2[0-3]):[0-5]\d$|^24:00$/) toTime?: string | null;
 }
 
 /** Partial update. `active: false` deactivates, `active: true` reactivates (never deleted). */
@@ -52,6 +60,10 @@ export interface PublicOfferDto {
   minEligibleAmount: number | null;
   maxDiscountAmount: number | null;
   endDate: string | null;
+  serviceIds: string[];
+  weekdays: number[];
+  fromTime: string | null;
+  toTime: string | null;
 }
 
 export interface AutomaticDiscountDto {
@@ -65,6 +77,10 @@ export interface AutomaticDiscountDto {
   endDate: string | null;
   minEligibleAmount: number | null;
   maxDiscountAmount: number | null;
+  serviceIds: string[];
+  weekdays: number[];
+  fromTime: string | null;
+  toTime: string | null;
   createdAt: string;
   updatedAt: string;
 }

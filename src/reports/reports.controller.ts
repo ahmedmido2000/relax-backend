@@ -6,6 +6,7 @@ import { ApiAuthErrors, ApiValidationError } from '../common/swagger.js';
 import { branchScope } from '../rbac/access.js';
 import { Permissions } from '../rbac/permissions.decorator.js';
 import { OVERVIEW_PERIODS, OverviewService, type OverviewDto, type OverviewPeriodKind } from './overview.service.js';
+import { RefundsService, type RefundsReportDto } from './refunds.service.js';
 import { ReportsService, type ReportSummaryDto } from './reports.service.js';
 
 export class ReportQueryDto {
@@ -20,6 +21,12 @@ export class OverviewQueryDto {
   @ApiPropertyOptional({ enum: OVERVIEW_PERIODS }) @IsOptional() @IsIn(OVERVIEW_PERIODS) period?: OverviewPeriodKind;
 }
 
+export class RefundsQueryDto {
+  @ApiPropertyOptional({ example: '2026-12-01' }) @IsOptional() @Matches(/^\d{4}-\d{2}-\d{2}$/) from?: string;
+  @ApiPropertyOptional({ example: '2026-12-31' }) @IsOptional() @Matches(/^\d{4}-\d{2}-\d{2}$/) to?: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(100) branchId?: string;
+}
+
 /** Dashboard reports (reports:read; branch-scoped roles see their branches only). */
 @ApiTags('reports')
 @Roles('ADMIN')
@@ -29,7 +36,16 @@ export class ReportsController {
   constructor(
     private readonly reports: ReportsService,
     private readonly overviewService: OverviewService,
+    private readonly refunds: RefundsService,
   ) {}
+
+  /** Refunds (credit notes) for cancelled bookings in the range (by refund date). */
+  @Permissions('reports:read')
+  @Get('refunds')
+  @ApiValidationError()
+  refundList(@CurrentUser() user: AuthUser, @Query() q: RefundsQueryDto): Promise<RefundsReportDto> {
+    return this.refunds.list(q, branchScope(user.access, 'reports:read'));
+  }
 
   /** Dashboard home. Needs bookings:read; money only with reports:read, each action count only with its area's read permission. */
   @Permissions('bookings:read')

@@ -21,7 +21,9 @@ export async function refundCancelledBooking(
 ): Promise<Prisma.Decimal> {
   const booking = await tx.booking.findUnique({ where: { id: bookingId }, select: { customerId: true, paidAmount: true } });
   if (!booking) return new Prisma.Decimal(0);
-  const amount = refundAmount(booking.paidAmount, feePercent);
+  // Prepaid sessions go back to their pack (not to the wallet as money), whatever the fee.
+  const sessionPaid = booking.paidAmount.gt(0) ? await restoreSessionsOf(tx, audit, bookingId, actorUserId) : new Prisma.Decimal(0);
+  const amount = refundAmount(booking.paidAmount.sub(sessionPaid), feePercent);
   if (amount.lte(0)) return amount;
   const existing = await tx.walletTransaction.findUnique({ where: { bookingId } });
   if (existing) return new Prisma.Decimal(0);
@@ -45,4 +47,18 @@ export async function refundCancelledBooking(
     after: { refundedAmount: amount.toFixed(2), feePercent },
   });
   return amount;
+}
+
+/** Reverses the session-pack uses of a cancelled booking (each session back to its pack). Returns their SAR. */
+async function restoreSessionsOf(tx: Prisma.TransactionClient, audit: AuditService, bookingId: string, actorUserId: string | null): Promise<Prisma.Decimal> {
+  const paid = await tx.payment.findMany({ where: { bookingId, status: 'CONFIRMED', method: 'SESSION_PACK' }, select: { amount: true } });
+  const total = paid.reduce((sum, p) => sum.add(p.amount), new Prisma.Decimal(0));
+  if (paid.length === 0) return total; // no prepaid sessions on this booking
+  const uses = await tx.sessionPackUse.findMany({ where: { bookingId, reversedAt: null } });
+  for (const u of uses) {
+    await tx.sessionPackUse.update({ where: { id: u.id }, data: { reversedAt: new Date() } });
+    await tx.sessionPack.update({ where: { id: u.packId }, data: { sessionsUsed: { decrement: 1 } } });
+    await audit.record(tx, { actorUserId, action: 'SESSION_RESTORED', entityType: 'BOOKING', entityId: bookingId, after: { packId: u.packId } });
+  }
+  return total;
 }

@@ -68,8 +68,8 @@ export async function creditLoyaltyIfEarned(
   if (!b || b.status !== 'COMPLETED' || b.paymentStatus !== 'PAID') return null;
   const settings = await tx.loyaltySettings.findUnique({ where: { id: LOYALTY_SETTINGS_ID } });
   const rate = settings ? D(settings.pointsPerSar) : D(DEFAULT_POINTS_PER_SAR);
-  // F6: SAR of this booking paid with points (confirmed LOYALTY_POINTS payments) earns nothing.
-  const pointsPaid = (await tx.payment.findMany({ where: { bookingId: b.id, status: 'CONFIRMED', method: 'LOYALTY_POINTS' }, select: { amount: true } }))
+  // F6: SAR of this booking paid with points earns nothing; neither does a prepaid session (the pack was the purchase).
+  const pointsPaid = (await tx.payment.findMany({ where: { bookingId: b.id, status: 'CONFIRMED', method: { in: ['LOYALTY_POINTS', 'SESSION_PACK'] } }, select: { amount: true } }))
     .reduce((sum, p) => sum.add(p.amount), D(0));
   const eligible = eligibleNetAmount(b, pointsPaid);
   const points = pointsFor(eligible, rate);

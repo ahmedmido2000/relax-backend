@@ -364,7 +364,7 @@ const validationFailed = (fields: { field: string; errors: string[] }[]) =>
   new AppException(ErrorCode.VALIDATION_FAILED, HttpStatus.BAD_REQUEST, { fields });
 
 /** F6: paid from an internal ledger and confirmed at creation (no admin review). */
-export const isInternalMethod = (m: PaymentMethod): boolean => m === 'WALLET' || m === 'LOYALTY_POINTS';
+export const isInternalMethod = (m: PaymentMethod): boolean => m === 'WALLET' || m === 'LOYALTY_POINTS' || m === 'SESSION_PACK';
 
 function toPaymentDto(p: Payment): PaymentDto {
   return {

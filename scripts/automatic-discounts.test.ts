@@ -17,6 +17,7 @@ import {
   UpdateAutomaticDiscountDto,
 } from '../src/automatic-discounts/dto/automatic-discount.dto.js';
 import { OffersController } from '../src/automatic-discounts/offers.controller.js';
+import { offerMatchesVisit } from '../src/bookings/booking-coupons.js';
 import { appValidationPipe } from '../src/common/validation.js';
 import { Prisma } from '../src/generated/prisma/client.js';
 
@@ -112,7 +113,7 @@ await check('create: Decimal money, DATE days, active by default; percent <= 100
   const out = await w.service.create(admin, await create({ nameAr: 'اليوم الوطني', kind: 'PERCENTAGE', value: 15, endDate: '2026-09-24', maxDiscountAmount: 75.5 }));
   assert.deepEqual(out, {
     id: 'auto-1', nameAr: 'اليوم الوطني', nameEn: null, kind: 'PERCENTAGE', value: 15, active: true, startDate: null, endDate: '2026-09-24',
-    minEligibleAmount: null, maxDiscountAmount: 75.5, createdAt: '2026-11-24T08:00:00.000Z', updatedAt: '2026-11-24T08:00:00.000Z',
+    minEligibleAmount: null, maxDiscountAmount: 75.5, serviceIds: [], weekdays: [], fromTime: null, toTime: null, createdAt: '2026-11-24T08:00:00.000Z', updatedAt: '2026-11-24T08:00:00.000Z',
   });
   assert.ok(w.rows[0]!.value instanceof Prisma.Decimal && w.rows[0]!.maxDiscountAmount instanceof Prisma.Decimal);
   assert.equal(w.rows[0]!.endDate.toISOString(), '2026-09-24T00:00:00.000Z');
@@ -172,8 +173,20 @@ await check('public offers: active and valid today in Riyadh only, oldest first,
   });
   assert.deepEqual(args.orderBy, [{ createdAt: 'asc' }, { id: 'asc' }]);
   assert.equal(args.take, 20);
-  assert.deepEqual(offers, [{ nameAr: 'عرض الشتاء', nameEn: null, kind: 'PERCENTAGE', value: 10, minEligibleAmount: 200, maxDiscountAmount: 50, endDate: '2026-12-31' }]);
+  assert.deepEqual(offers, [{ nameAr: 'عرض الشتاء', nameEn: null, kind: 'PERCENTAGE', value: 10, minEligibleAmount: 200, maxDiscountAmount: 50, endDate: '2026-12-31', serviceIds: [], weekdays: [], fromTime: null, toTime: null }]);
   for (const hidden of ['id', 'active', 'startDate', 'createdAt', 'updatedAt']) assert.ok(!(hidden in offers[0]!), hidden);
+});
+
+await check('period offer: services (any in the order), weekday (Riyadh date) and start-time window; empty = no limit', () => {
+  const visit = { serviceIds: ['srv-a', 'srv-b'], date: '2026-12-20', startTime: '11:00' }; // 2026-12-20 is a Sunday (0)
+  assert.equal(offerMatchesVisit({ serviceIds: [], weekdays: [], fromTime: null, toTime: null }, visit), true);
+  assert.equal(offerMatchesVisit({ serviceIds: ['srv-b'] }, visit), true);
+  assert.equal(offerMatchesVisit({ serviceIds: ['srv-x'] }, visit), false);
+  assert.equal(offerMatchesVisit({ weekdays: [0, 1] }, visit), true);
+  assert.equal(offerMatchesVisit({ weekdays: [5] }, visit), false);
+  assert.equal(offerMatchesVisit({ fromTime: '10:00', toTime: '14:00' }, visit), true);
+  assert.equal(offerMatchesVisit({ fromTime: '11:00', toTime: '14:00' }, visit), true, 'start inclusive');
+  assert.equal(offerMatchesVisit({ fromTime: '08:00', toTime: '11:00' }, visit), false, 'end exclusive');
 });
 
 console.log(`\n${passed} checks passed`);

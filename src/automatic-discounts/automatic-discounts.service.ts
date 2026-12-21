@@ -33,6 +33,10 @@ export function toAutomaticDiscountDto(r: AutomaticDiscount): AutomaticDiscountD
     endDate: r.endDate ? fromDbDate(r.endDate) : null,
     minEligibleAmount: money(r.minEligibleAmount),
     maxDiscountAmount: money(r.maxDiscountAmount),
+    serviceIds: r.serviceIds,
+    weekdays: r.weekdays,
+    fromTime: r.fromTime,
+    toTime: r.toTime,
     createdAt: r.createdAt.toISOString(),
     updatedAt: r.updatedAt.toISOString(),
   };
@@ -61,6 +65,21 @@ const toData = (s: AutomaticDiscountState) => ({
   minEligibleAmount: s.minEligibleAmount === null ? null : moneyFromApi(s.minEligibleAmount),
   maxDiscountAmount: s.maxDiscountAmount === null ? null : moneyFromApi(s.maxDiscountAmount),
 });
+
+interface Targeting { serviceIds: string[]; weekdays: number[]; fromTime: string | null; toTime: string | null }
+
+/** Both times or neither, from before to; services must exist. */
+async function assertTargeting(db: Prisma.TransactionClient, t: Targeting): Promise<void> {
+  const fields: { field: string; errors: string[] }[] = [];
+  if ((t.fromTime === null) !== (t.toTime === null)) fields.push({ field: t.fromTime === null ? 'fromTime' : 'toTime', errors: ['requiredWithOther'] });
+  else if (t.fromTime !== null && t.toTime !== null && t.fromTime >= t.toTime) fields.push({ field: 'toTime', errors: ['mustBeAfterFromTime'] });
+  if (t.serviceIds.length) {
+    const n = await db.service.count({ where: { id: { in: [...new Set(t.serviceIds)] } } });
+    if (n !== new Set(t.serviceIds).size) fields.push({ field: 'serviceIds', errors: ['notFound'] });
+  }
+  if (fields.length) throw new AppException(ErrorCode.VALIDATION_FAILED, HttpStatus.BAD_REQUEST, { fields });
+}
+const targetingData = (t: Targeting) => ({ serviceIds: [...new Set(t.serviceIds)], weekdays: [...new Set(t.weekdays)].sort(), fromTime: t.fromTime, toTime: t.toTime });
 
 /** PATCH merge: undefined = keep the current value, null = clear (nullable fields only). */
 const pick = <T>(next: T | undefined, current: T): T => (next === undefined ? current : next);
@@ -107,6 +126,10 @@ export class AutomaticDiscountsService {
       minEligibleAmount: money(r.minEligibleAmount),
       maxDiscountAmount: money(r.maxDiscountAmount),
       endDate: r.endDate ? fromDbDate(r.endDate) : null,
+      serviceIds: r.serviceIds,
+      weekdays: r.weekdays,
+      fromTime: r.fromTime,
+      toTime: r.toTime,
     }));
   }
 
@@ -123,8 +146,10 @@ export class AutomaticDiscountsService {
       maxDiscountAmount: dto.maxDiscountAmount ?? null,
     };
     assertValidAutomaticDiscount(state);
+    const targeting: Targeting = { serviceIds: dto.serviceIds ?? [], weekdays: dto.weekdays ?? [], fromTime: dto.fromTime ?? null, toTime: dto.toTime ?? null };
     return this.prisma.$transaction(async (tx) => {
-      const row = await tx.automaticDiscount.create({ data: toData(state) });
+      await assertTargeting(tx, targeting);
+      const row = await tx.automaticDiscount.create({ data: { ...toData(state), ...targetingData(targeting) } });
       const out = toAutomaticDiscountDto(row);
       await this.audit.record(tx, { actorUserId: actor.id, action: 'AUTOMATIC_DISCOUNT_CREATED', entityType: 'AUTOMATIC_DISCOUNT', entityId: row.id, after: out });
       return out;
@@ -151,7 +176,12 @@ export class AutomaticDiscountsService {
         maxDiscountAmount: pick(dto.maxDiscountAmount, current.maxDiscountAmount),
       };
       assertValidAutomaticDiscount(next);
-      const row = await tx.automaticDiscount.update({ where: { id }, data: toData(next) });
+      const targeting: Targeting = {
+        serviceIds: dto.serviceIds ?? existing.serviceIds, weekdays: dto.weekdays ?? existing.weekdays,
+        fromTime: pick(dto.fromTime, existing.fromTime), toTime: pick(dto.toTime, existing.toTime),
+      };
+      await assertTargeting(tx, targeting);
+      const row = await tx.automaticDiscount.update({ where: { id }, data: { ...toData(next), ...targetingData(targeting) } });
       const out = toAutomaticDiscountDto(row);
       await this.audit.record(tx, {
         actorUserId: actor.id, action: 'AUTOMATIC_DISCOUNT_UPDATED', entityType: 'AUTOMATIC_DISCOUNT', entityId: id, before, after: out,

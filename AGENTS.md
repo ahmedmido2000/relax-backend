@@ -1,5 +1,7 @@
 # AGENTS.md: Let's Relax backend
 
+> **Current work in progress:** read `../HANDOFF.md` (in the parent folder `relax-project/`) before anything else. It has the exact state, the rules and the next task.
+
 Arabic-first (Arabic + English) booking platform for a single luxury home-spa business in Saudi Arabia.
 There is one business and no `tenantId`. SaaS screens (billing, marketplace add-ons) stay behind feature flags for later.
 Frontend: `F:\relax\frontend` (React 19 + Vite). Backend: this repo. Each is its own git repo.
