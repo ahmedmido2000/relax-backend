@@ -9,7 +9,7 @@ import { PaymentLinksService } from './payment-links.service.js';
 /**
  * PAYMENT_GATEWAY:
  * - tap  + TAP_SECRET_KEY (sk_test_... or sk_live_...) -> Tap Payments.
- * - dev  -> in-memory test gateway, ONLY with NODE_ENV=development (boot fails otherwise).
+ * - dev  -> in-memory test gateway, ONLY with NODE_ENV=development (disabled otherwise).
  * - unset -> no gateway: making or paying a link answers PAYMENT_GATEWAY_NOT_CONFIGURED.
  */
 export function createPaymentGateway(config: ConfigService): PaymentGateway | null {
@@ -24,7 +24,10 @@ export function createPaymentGateway(config: ConfigService): PaymentGateway | nu
     return new TapGateway(key);
   }
   if (choice === 'dev') {
-    if (!isDevelopmentEnv(config.get<string>('NODE_ENV'))) throw new Error('PAYMENT_GATEWAY=dev is only allowed when NODE_ENV=development.');
+    if (!isDevelopmentEnv(config.get<string>('NODE_ENV'))) {
+      logger.error('PAYMENT_GATEWAY=dev is only allowed when NODE_ENV=development; payment links are disabled.');
+      return null;
+    }
     return new DevGateway();
   }
   if (choice) logger.error('PAYMENT_GATEWAY has an unsupported value; payment links are disabled.');
