@@ -73,6 +73,8 @@ export const ErrorCode = {
   AUTH_TOKEN_INVALID: 'AUTH_TOKEN_INVALID',
   /** Sign-in code wrong, expired, used, or out of attempts. */
   AUTH_CODE_INVALID: 'AUTH_CODE_INVALID',
+  /** Sign-in by code: no customer account uses this mobile or email (create an account first). */
+  ACCOUNT_NOT_FOUND: 'ACCOUNT_NOT_FOUND',
   // P4: bookings
   BOOKING_NOT_FOUND: 'BOOKING_NOT_FOUND',
   BOOKING_SLOT_UNAVAILABLE: 'BOOKING_SLOT_UNAVAILABLE',

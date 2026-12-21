@@ -11,6 +11,7 @@ import { PrismaService } from '../prisma/prisma.service.js';
 import { AuditService } from '../audit/audit.service.js';
 import { AuthService } from './auth.service.js';
 import type { LoginResponseDto } from './dto/auth-user.dto.js';
+import type { CodeSignUpProfileDto } from './dto/customer-auth.dto.js';
 
 export type LoginChannel = 'EMAIL' | 'PHONE';
 
@@ -58,11 +59,9 @@ export class LoginCodeService {
    * Returns the code itself only in local development (dev outbox provider, which refuses to boot outside
    * NODE_ENV=development), so testers can sign in without SMS; otherwise null.
    */
-  async request(channel: LoginChannel, value: string, locale: Locale = 'ar', now: Date = new Date()): Promise<string | null> {
+  async request(channel: LoginChannel, value: string, locale: Locale = 'ar', now: Date = new Date(), profile?: CodeSignUpProfileDto): Promise<string | null> {
     const target = loginTarget(channel, value);
-    // An address that belongs to a dashboard or staff account never gets a customer code (same answer as success).
-    const owner = await this.prisma.user.findFirst({ where: channel === 'EMAIL' ? { email: target } : { phone: target }, select: { role: true, active: true } });
-    if (owner && (owner.role !== 'CLIENT' || !owner.active)) return null;
+    await this.checkPurpose(channel, target, profile);
     const recent = await this.prisma.loginCode.count({ where: { target, createdAt: { gt: new Date(now.getTime() - LOGIN_CODE_WINDOW_MS) } } });
     if (recent >= LOGIN_CODE_MAX_PER_WINDOW) throw new AppException(ErrorCode.RATE_LIMITED, HttpStatus.TOO_MANY_REQUESTS);
 
@@ -100,8 +99,28 @@ export class LoginCodeService {
     }
   }
 
-  async verify(channel: LoginChannel, value: string, code: string, locale: Locale = 'ar', now: Date = new Date()): Promise<LoginResponseDto & { isNew: boolean }> {
+  /**
+   * Sign in (no profile): a customer account must already use this address; dashboard accounts get the same answer.
+   * Create account (profile): the address must be the profile's own email or mobile, and neither may be taken.
+   */
+  private async checkPurpose(channel: LoginChannel, target: string, profile?: CodeSignUpProfileDto): Promise<void> {
+    if (!profile) {
+      const owner = await this.prisma.user.findFirst({ where: channel === 'EMAIL' ? { email: target } : { phone: target }, select: { role: true } });
+      if (!owner || owner.role !== 'CLIENT') throw new AppException(ErrorCode.ACCOUNT_NOT_FOUND, HttpStatus.NOT_FOUND);
+      return;
+    }
+    const email = loginTarget('EMAIL', profile.email);
+    const phone = loginTarget('PHONE', profile.phone);
+    if ((channel === 'EMAIL' ? email : phone) !== target) {
+      throw new AppException(ErrorCode.VALIDATION_FAILED, HttpStatus.BAD_REQUEST, { fields: [{ field: 'value', errors: ['mismatch'] }] });
+    }
+    if (await this.prisma.user.findFirst({ where: { email }, select: { id: true } })) throw new AppException(ErrorCode.EMAIL_TAKEN, HttpStatus.CONFLICT);
+    if (await this.prisma.user.findFirst({ where: { phone }, select: { id: true } })) throw new AppException(ErrorCode.PHONE_TAKEN, HttpStatus.CONFLICT);
+  }
+
+  async verify(channel: LoginChannel, value: string, code: string, locale: Locale = 'ar', now: Date = new Date(), profile?: CodeSignUpProfileDto): Promise<LoginResponseDto & { isNew: boolean }> {
     const target = loginTarget(channel, value);
+    await this.checkPurpose(channel, target, profile);
     const latest = await this.prisma.loginCode.findFirst({ where: { target, channel }, orderBy: { createdAt: 'desc' } });
     if (!latest || latest.usedAt || latest.expiresAt <= now || latest.attempts >= LOGIN_CODE_MAX_ATTEMPTS) throw invalidCode();
     const expected = Buffer.from(latest.codeHash, 'hex');
@@ -114,19 +133,22 @@ export class LoginCodeService {
     const result = await this.prisma.$transaction(async (tx) => {
       const used = await tx.loginCode.updateMany({ where: { id: latest.id, usedAt: null }, data: { usedAt: now } });
       if (used.count !== 1) throw invalidCode();
-      const where = channel === 'EMAIL' ? { email: target } : { phone: target };
-      let user = await tx.user.findFirst({ where });
-      const isNew = !user;
-      if (user && (user.role !== 'CLIENT')) throw invalidCode();
-      if (user && !user.active) throw new AppException(ErrorCode.AUTH_ACCOUNT_DISABLED, HttpStatus.FORBIDDEN);
-      const verified = channel === 'EMAIL' ? { emailVerifiedAt: user?.emailVerifiedAt ?? now } : { phoneVerifiedAt: user?.phoneVerifiedAt ?? now };
-      if (!user) {
-        user = await tx.user.create({ data: { name: '', role: 'CLIENT', active: true, locale, lastLoginAt: now, ...where, ...verified } });
+      if (profile) {
+        // Create account: the code proves the channel's address; the other one is saved unverified.
+        const verified = channel === 'EMAIL' ? { emailVerifiedAt: now } : { phoneVerifiedAt: now };
+        const user = await tx.user.create({ data: {
+          name: `${profile.firstName.trim()} ${profile.lastName.trim()}`, role: 'CLIENT', active: true, locale, lastLoginAt: now,
+          email: loginTarget('EMAIL', profile.email), phone: loginTarget('PHONE', profile.phone), ...verified,
+        } });
         await this.audit.record(tx, { actorUserId: user.id, action: 'CUSTOMER_REGISTERED', entityType: 'USER', entityId: user.id, after: { via: `${channel}_CODE` } });
-      } else {
-        user = await tx.user.update({ where: { id: user.id }, data: { lastLoginAt: now, locale, ...verified } });
+        return { user, isNew: true };
       }
-      return { user, isNew };
+      let user = await tx.user.findFirst({ where: channel === 'EMAIL' ? { email: target } : { phone: target } });
+      if (!user || user.role !== 'CLIENT') throw new AppException(ErrorCode.ACCOUNT_NOT_FOUND, HttpStatus.NOT_FOUND);
+      if (!user.active) throw new AppException(ErrorCode.AUTH_ACCOUNT_DISABLED, HttpStatus.FORBIDDEN);
+      const verified = channel === 'EMAIL' ? { emailVerifiedAt: user.emailVerifiedAt ?? now } : { phoneVerifiedAt: user.phoneVerifiedAt ?? now };
+      user = await tx.user.update({ where: { id: user.id }, data: { lastLoginAt: now, locale, ...verified } });
+      return { user, isNew: false };
     });
     return { ...(await this.auth.sessionFor(result.user)), isNew: result.isNew };
   }

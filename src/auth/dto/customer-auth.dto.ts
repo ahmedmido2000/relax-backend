@@ -1,5 +1,6 @@
 import { ApiProperty } from '@nestjs/swagger';
-import { IsEmail, IsIn, IsString, Matches, MaxLength, MinLength } from 'class-validator';
+import { Type } from 'class-transformer';
+import { IsEmail, IsIn, IsOptional, IsString, Matches, MaxLength, MinLength, ValidateNested } from 'class-validator';
 import { SAUDI_MOBILE } from '../../account/dto/account.dto.js';
 
 /** A Saudi mobile or an email (which one must match `channel`: checked in LoginCodeService). */
@@ -62,8 +63,19 @@ export class AcceptedResponseDto {
 }
 
 /** POST /auth/code/request: where to send a sign-in code. */
+/** Create account by code: the customer's details, sent with the code request and again with the code. */
+export class CodeSignUpProfileDto {
+  @ApiProperty({ example: 'نورة' }) @Trim() @IsString() @MinLength(2) @MaxLength(50) firstName!: string;
+  @ApiProperty({ example: 'العتيبي' }) @Trim() @IsString() @MinLength(2) @MaxLength(50) lastName!: string;
+  @ApiProperty({ example: 'noura@example.com' }) @NormalizeEmail() @IsEmail() @Matches(ASCII_EMAIL) @MaxLength(254) email!: string;
+  @ApiProperty({ example: '0551234567' }) @IsString() @Matches(SAUDI_MOBILE) phone!: string;
+}
+
 export class RequestLoginCodeDto {
   @ApiProperty({ enum: ['EMAIL', 'PHONE'] }) @IsIn(['EMAIL', 'PHONE']) channel!: 'EMAIL' | 'PHONE';
+  @ApiProperty({ required: false, type: CodeSignUpProfileDto, description: 'Present = create an account (value must be its email or phone); absent = sign in to an existing account.' })
+  @IsOptional() @ValidateNested() @Type(() => CodeSignUpProfileDto)
+  profile?: CodeSignUpProfileDto;
   @ApiProperty({ example: '0551234567', description: 'An email, or a Saudi mobile' })
   @IsString() @MaxLength(254)
   @Matches(LOGIN_ADDRESS)

@@ -55,7 +55,7 @@ export class AuthController {
   @ApiValidationError()
   @ApiRateLimitError()
   async requestCode(@Body() dto: RequestLoginCodeDto, @Headers(LANG_HEADER) lang?: string): Promise<{ accepted: true; devCode?: string }> {
-    const devCode = await this.codes.request(dto.channel, dto.value, localeFromHeader(lang));
+    const devCode = await this.codes.request(dto.channel, dto.value, localeFromHeader(lang), undefined, dto.profile);
     return devCode ? { accepted: true, devCode } : { accepted: true };
   }
 
@@ -69,7 +69,7 @@ export class AuthController {
   @ApiBadRequestResponse({ type: ErrorResponseDto, description: 'AUTH_CODE_INVALID' })
   @ApiRateLimitError()
   async verifyCode(@Body() dto: VerifyLoginCodeDto, @Res({ passthrough: true }) res: Response, @Headers(LANG_HEADER) lang?: string): Promise<SessionResponseDto & { isNew: boolean }> {
-    const { isNew, ...session } = await this.codes.verify(dto.channel, dto.value, dto.code, localeFromHeader(lang));
+    const { isNew, ...session } = await this.codes.verify(dto.channel, dto.value, dto.code, localeFromHeader(lang), undefined, dto.profile);
     return { ...this.toSession(res, session), isNew };
   }
 
