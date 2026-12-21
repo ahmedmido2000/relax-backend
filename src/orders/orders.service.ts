@@ -13,7 +13,7 @@ import { MAX_ORDER_AMOUNT_SAR, validateMoney } from '../pricing/pricing-engine.j
 import { PrismaService } from '../prisma/prisma.service.js';
 import { fromDbDate } from '../staff/staff-rules.js';
 import type { AdminCreateBookingDto } from '../bookings/dto/booking.dto.js';
-import type { AddOrderItemDto, AdminCheckoutOrderDto, CheckoutOrderDto, CreditNoteInputDto, OrderDto, OrderQueryDto, PayOrderDto } from './orders.dto.js';
+import type { AddOrderItemDto, AdminCheckoutOrderDto, CheckoutOrderDto, CreditNoteInputDto, OrderDiscountDto, OrderDto, OrderQueryDto, PayOrderDto } from './orders.dto.js';
 
 type Tx = Prisma.TransactionClient;
 /** Shown numbers start at #1001 (the stored sequence starts at 1). */
@@ -184,6 +184,55 @@ export class OrdersService {
     return this.get(id);
   }
 
+  /**
+   * A manual discount on an order before its invoice: split across the unpaid share of its visits in proportion to what
+   * each still owes. Each visit's totalPayable, discountAmount and VAT are updated; the breakdown keeps a record.
+   */
+  async discount(actor: AuthUser, id: string, dto: OrderDiscountDto): Promise<OrderDto> {
+    if (validateMoney(dto.amount, 'amount', { positive: true, max: MAX_ORDER_AMOUNT_SAR }).length > 0) {
+      throw new AppException(ErrorCode.VALIDATION_FAILED, HttpStatus.BAD_REQUEST);
+    }
+    const amount = moneyFromApi(dto.amount);
+    const reason = dto.reason.trim();
+    await this.prisma.$transaction(async (tx) => {
+      const order = await this.lockOrder(tx, id);
+      if (order.invoiceNumber !== null) throw new AppException(ErrorCode.ORDER_INVOICE_ALREADY_ISSUED, HttpStatus.CONFLICT);
+      const ids = (await tx.booking.findMany({ where: { orderId: id }, select: { id: true }, orderBy: { id: 'asc' } })).map((b) => b.id);
+      const locked = [];
+      for (const bookingId of ids) locked.push(await this.payments.lock(tx, bookingId));
+      const open: { id: string; open: Prisma.Decimal }[] = [];
+      for (const b of [...locked].sort((a, c) => a.startsAt.getTime() - c.startsAt.getTime() || a.id.localeCompare(c.id))) {
+        if (!PAYABLE_BOOKING_STATUSES.includes(b.status)) continue;
+        const rows = await tx.payment.findMany({ where: { bookingId: b.id, status: { in: ['PENDING', 'CONFIRMED'] } } });
+        const o = outstandingAmount(b.totalPayable, sumAmounts(rows.filter((r) => r.status === 'CONFIRMED')), sumAmounts(rows.filter((r) => r.status === 'PENDING')));
+        if (o.gt(0)) open.push({ id: b.id, open: o });
+      }
+      const totalOpen = open.reduce((s, o) => s.add(o.open), ZERO);
+      if (totalOpen.lte(0)) throw new AppException(ErrorCode.ORDER_NOTHING_OUTSTANDING, HttpStatus.CONFLICT);
+      if (amount.gt(totalOpen)) throw new AppException(ErrorCode.ORDER_DISCOUNT_EXCEEDS_OUTSTANDING, HttpStatus.BAD_REQUEST, { outstanding: moneyToApi(totalOpen) });
+      const shares = spreadDiscount(open, amount);
+      for (const share of shares) {
+        const b = await tx.booking.findUniqueOrThrow({ where: { id: share.id }, select: { totalPayable: true, discountAmount: true, discountSource: true, deliveryFee: true, vatRate: true, pricingBreakdown: true } });
+        const totalPayable = b.totalPayable.sub(share.amount);
+        const vatAmount = totalPayable.sub(b.deliveryFee).mul(b.vatRate).div(b.vatRate.add(1)).toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP);
+        const breakdown = (b.pricingBreakdown ?? {}) as Record<string, unknown>;
+        const manual = Array.isArray(breakdown.manualDiscounts) ? breakdown.manualDiscounts : [];
+        await tx.booking.update({
+          where: { id: share.id },
+          data: {
+            totalPayable, vatAmount, discountAmount: b.discountAmount.add(share.amount), discountSource: b.discountSource ?? 'MANUAL',
+            pricingBreakdown: { ...breakdown, manualDiscounts: [...manual, { amount: moneyToApi(share.amount), reason, byUserId: actor.id }] } as Prisma.InputJsonValue,
+          },
+        });
+      }
+      await this.audit.record(tx, {
+        actorUserId: actor.id, action: 'ORDER_DISCOUNT_ADDED', entityType: 'ORDER', entityId: id,
+        after: { amount: moneyToApi(amount), reason, shares: shares.map((x) => ({ bookingId: x.id, amount: moneyToApi(x.amount) })) },
+      });
+    }, TX_OPTIONS);
+    return this.get(id);
+  }
+
   /** One invoice per order, numbered on its own sequence. Issued once; after that the order is locked. */
   async issueInvoice(actor: AuthUser, id: string, now: Date = new Date()): Promise<OrderDto> {
     await this.prisma.$transaction(async (tx) => {
@@ -278,6 +327,22 @@ export function allocateOldestFirst(open: { id: string; open: Prisma.Decimal }[]
     out.push({ id: o.id, amount: share });
     left = left.sub(share);
   }
+  return out;
+}
+
+/**
+ * Splits a discount across open amounts in proportion to each (2 decimals); the last one takes the rounding rest.
+ * Never gives a booking more than it still owes. Caller ensures amount <= sum of open.
+ */
+export function spreadDiscount(open: { id: string; open: Prisma.Decimal }[], amount: Prisma.Decimal): { id: string; amount: Prisma.Decimal }[] {
+  const total = open.reduce((s, o) => s.add(o.open), ZERO);
+  const out: { id: string; amount: Prisma.Decimal }[] = [];
+  let left = amount;
+  open.forEach((o, i) => {
+    const share = i === open.length - 1 ? left : Prisma.Decimal.min(o.open, amount.mul(o.open).div(total).toDecimalPlaces(2, Prisma.Decimal.ROUND_DOWN));
+    if (share.gt(0)) out.push({ id: o.id, amount: share });
+    left = left.sub(share);
+  });
   return out;
 }
 

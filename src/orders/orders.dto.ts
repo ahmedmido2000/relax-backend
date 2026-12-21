@@ -44,6 +44,12 @@ export class CreditNoteInputDto {
   @ApiProperty() @Trim() @IsString() @MinLength(3) @MaxLength(300) reason!: string;
 }
 
+export class OrderDiscountDto {
+  @ApiProperty({ description: 'SAR, VAT included; split across the unpaid visits' })
+  @IsNumber({ maxDecimalPlaces: 2, allowNaN: false, allowInfinity: false }) @Min(0.01) amount!: number;
+  @ApiProperty() @Trim() @IsString() @MinLength(3) @MaxLength(300) reason!: string;
+}
+
 export class OrderQueryDto {
   @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(100) customerId?: string;
   @ApiPropertyOptional() @IsOptional() @Type(() => Number) @IsNumber() @Min(1) number?: number;

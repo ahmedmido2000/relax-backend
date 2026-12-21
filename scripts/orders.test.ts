@@ -1,7 +1,7 @@
 /** Stage 8: pure order rules (payment split oldest-first, order total). The full flow is checked live against the API. */
 import assert from 'node:assert/strict';
 import { Prisma } from '../src/generated/prisma/client.js';
-import { allocateOldestFirst, orderTotal } from '../src/orders/orders.service.js';
+import { allocateOldestFirst, orderTotal, spreadDiscount } from '../src/orders/orders.service.js';
 
 const D = (v: number | string) => new Prisma.Decimal(v);
 const plain = (r: { id: string; amount: Prisma.Decimal }[]) => r.map((x) => [x.id, x.amount.toFixed(2)]);
@@ -29,5 +29,9 @@ check('order total leaves out cancelled and no-show visits', () => {
     { status: 'CONFIRMED', totalPayable: D(200) }, { status: 'CANCELLED', totalPayable: D(300) },
     { status: 'NO_SHOW', totalPayable: D(50) }, { status: 'COMPLETED', totalPayable: D('99.99') },
   ]).toFixed(2), '299.99');
+});
+check('discount: proportional to what each visit owes, rest to the last, sums exactly', () => {
+  assert.deepEqual(plain(spreadDiscount([{ id: 'a', open: D(249) }, { id: 'b', open: D(249) }, { id: 'c', open: D(249) }], D(100))), [['a', '33.33'], ['b', '33.33'], ['c', '33.34']]);
+  assert.deepEqual(plain(spreadDiscount([{ id: 'a', open: D(10) }, { id: 'b', open: D(90) }], D(100))), [['a', '10.00'], ['b', '90.00']]);
 });
 console.log(`orders: ${passed} checks passed`);
