@@ -1,4 +1,4 @@
-import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional, OmitType } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import { ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsEnum, IsIn, IsNumber, IsOptional, IsString, MaxLength, Min, MinLength, ValidateNested } from 'class-validator';
 import { Trim } from '../common/validation.js';
@@ -28,6 +28,9 @@ export class AdminCheckoutOrderDto {
   @IsArray() @ArrayMinSize(1) @ArrayMaxSize(MAX_ORDER_ITEMS) @ValidateNested({ each: true }) @Type(() => AdminCreateBookingDto)
   items!: AdminCreateBookingDto[];
 }
+
+/** One more visit for an existing order: the visit fields of POST /bookings/admin (customer and source come from the order). */
+export class AddOrderItemDto extends OmitType(AdminCreateBookingDto, ['customerId', 'newCustomer', 'source'] as const) {}
 
 export class PayOrderDto {
   @ApiProperty({ enum: ['CASH', 'CARD', 'BANK_TRANSFER'] }) @IsIn(['CASH', 'CARD', 'BANK_TRANSFER']) method!: 'CASH' | 'CARD' | 'BANK_TRANSFER';

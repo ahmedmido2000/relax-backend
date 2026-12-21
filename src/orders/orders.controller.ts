@@ -5,7 +5,7 @@ import { BookingsModule } from '../bookings/bookings.module.js';
 import { ApiAuthErrors } from '../common/swagger.js';
 import { PaymentsModule } from '../payments/payments.module.js';
 import { Permissions } from '../rbac/permissions.decorator.js';
-import { AdminCheckoutOrderDto, CheckoutOrderDto, CreditNoteInputDto, OrderQueryDto, PayOrderDto, type OrderDto } from './orders.dto.js';
+import { AddOrderItemDto, AdminCheckoutOrderDto, CheckoutOrderDto, CreditNoteInputDto, OrderQueryDto, PayOrderDto, type OrderDto } from './orders.dto.js';
 import { OrdersService } from './orders.service.js';
 
 /** Stage 8: one order, several bookings (dashboard). */
@@ -28,6 +28,11 @@ export class OrdersController {
   @Permissions('bookings:create')
   @Post()
   create(@CurrentUser() user: AuthUser, @Body() dto: AdminCheckoutOrderDto): Promise<OrderDto> { return this.orders.adminCheckout(user, dto); }
+
+  /** Adds a visit to the order (refused once its invoice is issued). */
+  @Permissions('bookings:create')
+  @Post(':id/items')
+  addItem(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: AddOrderItemDto): Promise<OrderDto> { return this.orders.addItem(user, id, dto); }
 
   @Permissions('payments:confirm')
   @Post(':id/payments')

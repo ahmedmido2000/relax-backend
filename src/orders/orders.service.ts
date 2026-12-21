@@ -12,7 +12,8 @@ import { PaymentsService } from '../payments/payments.service.js';
 import { MAX_ORDER_AMOUNT_SAR, validateMoney } from '../pricing/pricing-engine.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { fromDbDate } from '../staff/staff-rules.js';
-import type { AdminCheckoutOrderDto, CheckoutOrderDto, CreditNoteInputDto, OrderDto, OrderQueryDto, PayOrderDto } from './orders.dto.js';
+import type { AdminCreateBookingDto } from '../bookings/dto/booking.dto.js';
+import type { AddOrderItemDto, AdminCheckoutOrderDto, CheckoutOrderDto, CreditNoteInputDto, OrderDto, OrderQueryDto, PayOrderDto } from './orders.dto.js';
 
 type Tx = Prisma.TransactionClient;
 /** Shown numbers start at #1001 (the stored sequence starts at 1). */
@@ -82,17 +83,40 @@ export class OrdersService {
     const id = await this.prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT id FROM users WHERE id = ${customerId} FOR UPDATE`;
       const order = await tx.order.create({ data: { customerId, source: dto.source, createdByUserId: actor.id } });
-      for (const item of dto.items) {
-        const { customerId: _c, newCustomer: _n, staffId, source: _s, confirm: _f, servicePrice, overrideAvailability, requestId: _r, ...booking } = item;
-        await this.bookings.create({ id: customerId }, booking, now, {
-          tx, orderId: order.id, afterCommit, source: dto.source, createdByUserId: actor.id, staffId, confirm: dto.confirm, servicePrice, overrideAvailability,
-        });
-      }
+      for (const item of dto.items) await this.createItem(tx, actor, customerId, order.id, dto.source, dto.confirm, item, afterCommit, now);
       await this.audit.record(tx, { actorUserId: actor.id, action: 'ORDER_CREATED', entityType: 'ORDER', entityId: order.id, after: { customerId, bookings: dto.items.length, source: dto.source } });
       return order.id;
     }, TX_OPTIONS);
     for (const send of afterCommit) await send();
     return this.get(id);
+  }
+
+  /** Adds one visit to an existing order (same rules as checkout). Refused once the invoice is issued (it is locked). */
+  async addItem(actor: AuthUser, id: string, dto: AddOrderItemDto, now: Date = new Date()): Promise<OrderDto> {
+    if (dto.overrideAvailability && !dto.staffId) {
+      throw new AppException(ErrorCode.VALIDATION_FAILED, HttpStatus.BAD_REQUEST, { fields: [{ field: 'staffId', errors: ['requiredWithOverrideAvailability'] }] });
+    }
+    const afterCommit: (() => Promise<void>)[] = [];
+    await this.prisma.$transaction(async (tx) => {
+      const order = await this.lockOrder(tx, id);
+      if (order.invoiceNumber !== null) throw new AppException(ErrorCode.ORDER_INVOICE_ALREADY_ISSUED, HttpStatus.CONFLICT);
+      await tx.$queryRaw`SELECT id FROM users WHERE id = ${order.customerId} FOR UPDATE`;
+      const b = await this.createItem(tx, actor, order.customerId, id, order.source, dto.confirm, { ...dto, source: order.source }, afterCommit, now);
+      await this.audit.record(tx, { actorUserId: actor.id, action: 'ORDER_ITEM_ADDED', entityType: 'ORDER', entityId: id, after: { bookingId: b.id } });
+    }, TX_OPTIONS);
+    for (const send of afterCommit) await send();
+    return this.get(id);
+  }
+
+  private createItem(
+    tx: Tx, actor: AuthUser, customerId: string, orderId: string, source: AdminCheckoutOrderDto['source'], confirm: boolean | undefined,
+    item: Omit<AdminCreateBookingDto, 'customerId' | 'newCustomer'>, afterCommit: (() => Promise<void>)[], now: Date,
+  ) {
+    const { staffId, source: _s, confirm: _f, servicePrice, overrideAvailability, requestId: _r, ...booking } = item as AdminCreateBookingDto;
+    const { customerId: _c, newCustomer: _n, ...clean } = booking as AdminCreateBookingDto;
+    return this.bookings.create({ id: customerId }, clean, now, {
+      tx, orderId, afterCommit, source, createdByUserId: actor.id, staffId, confirm, servicePrice, overrideAvailability,
+    });
   }
 
   // ───────────── Read ─────────────
