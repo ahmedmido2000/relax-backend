@@ -80,6 +80,7 @@ export class ServicesService {
         descriptionEn: optionalText(dto.descriptionEn) ?? null,
         price: moneyFromApi(dto.price),
         originalPrice: dto.originalPrice == null ? null : moneyFromApi(dto.originalPrice),
+        commissionRate: dto.commissionRate == null ? null : dto.commissionRate,
         durationMinutes: dto.durationMinutes,
         popular: dto.popular ?? false,
         active: dto.active ?? true,
@@ -154,6 +155,7 @@ export class ServicesService {
         // undefined = unchanged, null = remove the strike-through price
         originalPrice:
           dto.originalPrice === undefined ? undefined : dto.originalPrice === null ? null : moneyFromApi(dto.originalPrice),
+        commissionRate: dto.commissionRate === undefined ? undefined : dto.commissionRate,
         durationMinutes: dto.durationMinutes,
         popular: dto.popular,
         active: dto.active,
@@ -242,5 +244,6 @@ export function toServiceDto(s: ServiceWithRelations, includeInactive: boolean, 
   };
   // Same shape as the mock: the key is absent (not null) when there is no strike-through price.
   if (s.originalPrice !== null && offerOpen) dto.originalPrice = moneyToApi(s.originalPrice);
+  if (includeInactive) dto.commissionRate = s.commissionRate === null ? null : Number(s.commissionRate);
   return dto;
 }

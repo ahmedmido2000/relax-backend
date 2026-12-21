@@ -28,6 +28,8 @@ export class AdminCommissionDto {
   @ApiProperty({ type: String, nullable: true }) staffName!: string | null;
   @ApiProperty({ description: 'SAR: services + add-ons after discount, excluding VAT and delivery' }) basis!: number;
   @ApiProperty({ description: 'Percent' }) rate!: number;
+  @ApiProperty({ enum: ['SERVICE', 'STAFF'], description: "Where the rate came from: the service's rate or the specialist's" }) rateSource!: string;
+  @ApiProperty({ type: String, nullable: true, description: 'Closed period it belongs to (frozen); null = open' }) periodId!: string | null;
   @ApiProperty({ description: 'SAR' }) amount!: number;
   @ApiProperty({ enum: CommissionStatus }) status!: CommissionStatus;
   @ApiProperty() earnedAt!: string;

@@ -133,7 +133,11 @@ export class StaffScheduleService {
   }
 
   /** Replaces the whole weekly schedule. Several shifts per weekday; overlapping shifts are rejected. */
-  async setWeekly(actor: AuthUser, staffId: string, dto: SetWeeklyScheduleDto): Promise<ShiftDto[]> {
+  /**
+   * `workScheduleId`: the shared schedule these shifts come from (linked), or null when an admin edits her own hours
+   * (which unlinks her from any shared schedule). Undefined = leave the link as it is.
+   */
+  async setWeekly(actor: AuthUser, staffId: string, dto: SetWeeklyScheduleDto, workScheduleId?: string | null): Promise<ShiftDto[]> {
     const shifts: Shift[] = dto.shifts.map((s) => ({ weekday: s.weekday, startTime: s.startTime, endTime: s.endTime }));
     const invalid = shifts.findIndex((s) => !isValidShift(s));
     if (invalid >= 0) {
@@ -153,6 +157,7 @@ export class StaffScheduleService {
       const before = (await tx.staffWeeklyShift.findMany({ where: { staffId } })).map(toShiftDto).sort(shiftOrder);
       await tx.staffWeeklyShift.deleteMany({ where: { staffId } });
       if (shifts.length > 0) await tx.staffWeeklyShift.createMany({ data: shifts.map((s) => ({ staffId, ...s })) });
+      if (workScheduleId !== undefined) await tx.staff.update({ where: { id: staffId }, data: { workScheduleId } });
       const after = (await tx.staffWeeklyShift.findMany({ where: { staffId } })).map(toShiftDto).sort(shiftOrder);
       const strip = (l: ShiftDto[]) => l.map(({ weekday, startTime, endTime }) => ({ weekday, startTime, endTime }));
       await this.audit.record(tx, {

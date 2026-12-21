@@ -40,7 +40,7 @@ export interface EarnedCommission {
  *
  * Exactly once: INSERT ... ON CONFLICT DO NOTHING (createMany skipDuplicates) against the unique booking_id. A
  * duplicate inserts nothing and does not abort the transaction; only a real insert is audited. No row when the rate
- * or the amount is 0. The rate is the staff member's commissionRate at earning time (snapshot on the row).
+ * or the amount is 0. The rate is the service's commissionRate when set, else the staff member's, at earning time (snapshot on the row).
  */
 export async function earnCommissionIfEligible(
   tx: Prisma.TransactionClient,
@@ -52,14 +52,17 @@ export async function earnCommissionIfEligible(
   if (!b || b.status !== 'COMPLETED' || b.paymentStatus !== 'PAID' || !b.staffId) return null;
   const staff = await tx.staff.findUnique({ where: { id: b.staffId } });
   if (!staff) return null;
-  const rate = D(staff.commissionRate ?? 0);
+  // The service's own rate wins over the specialist's (not for package visits, priced as a whole).
+  const service = b.packageId ? null : await tx.service.findUnique({ where: { id: b.serviceId }, select: { commissionRate: true } });
+  const rateSource = service?.commissionRate != null ? 'SERVICE' : 'STAFF';
+  const rate = D(service?.commissionRate ?? staff.commissionRate ?? 0);
   if (rate.lte(0)) return null;
   const basis = commissionBasis(b);
   if (basis.lte(0)) return null; // e.g. fully discounted
   const amount = commissionAmount(basis, rate);
   if (amount.lte(0)) return null; // no zero-amount rows
   const inserted = await tx.commission.createMany({
-    data: [{ staffId: staff.id, bookingId: b.id, basis, rate, amount, status: 'EARNED' }],
+    data: [{ staffId: staff.id, bookingId: b.id, basis, rate, amount, status: 'EARNED', rateSource }],
     skipDuplicates: true,
   });
   if (inserted.count !== 1) return null; // already earned for this booking
@@ -72,7 +75,7 @@ export async function earnCommissionIfEligible(
     action: 'COMMISSION_EARNED',
     entityType: 'COMMISSION',
     entityId: row.id,
-    after: { bookingId: b.id, staffId: staff.id, basis: earned.basis, rate: earned.rate, amount: earned.amount },
+    after: { bookingId: b.id, staffId: staff.id, basis: earned.basis, rate: earned.rate, rateSource, amount: earned.amount },
   });
   return earned;
 }

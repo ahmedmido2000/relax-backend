@@ -46,6 +46,8 @@ export interface StaffAdminDto {
   services: { id: string; nameAr: string; active: boolean }[];
   commissionRate: number;
   maxDailyBookings: number | null;
+  /** Shared schedule she follows (null = her own hours). */
+  workScheduleId: string | null;
   active: boolean;
   deactivatedAt: string | null;
   account: { userId: string; email: string | null; active: boolean; mustChangePassword: boolean; lastLoginAt: string | null } | null;
@@ -87,6 +89,7 @@ export function toStaffAdminDto(s: StaffRow): StaffAdminDto {
     services: s.services.map((x) => ({ id: x.service.id, nameAr: x.service.nameAr, active: x.service.active })),
     commissionRate: s.commissionRate.toNumber(),
     maxDailyBookings: s.maxDailyBookings,
+    workScheduleId: s.workScheduleId ?? null,
     active: s.active,
     deactivatedAt: s.deactivatedAt?.toISOString() ?? null,
     account: s.user

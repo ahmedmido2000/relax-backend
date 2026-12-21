@@ -136,8 +136,19 @@ await check('a. COMPLETED + PAID (payment first, then admin completion): one EAR
   const a = w.audits('COMMISSION_EARNED');
   assert.equal(a.length, 1);
   assert.deepEqual([a[0]!.entityType, a[0]!.entityId, a[0]!.actorUserId], ['COMMISSION', c.id, 'adm']);
-  assert.deepEqual(a[0]!.after, { bookingId: 'bk-1', staffId: 'st-a', basis: 326.52, rate: 30, amount: 97.96 });
+  assert.deepEqual(a[0]!.after, { bookingId: 'bk-1', staffId: 'st-a', basis: 326.52, rate: 30, rateSource: 'STAFF', amount: 97.96 });
   assert.equal(w.audits('LOYALTY_POINTS_EARNED').length, 1, 'loyalty unchanged and still earned');
+});
+
+await check('service rate wins over the specialist rate; the row says where the rate came from', async () => {
+  const w = world();
+  w.db.tables.service!.push({ id: 'srv', nameAr: 'مساج', commissionRate: D(40) });
+  w.pay('pay-1', 400.5);
+  await w.payments.confirm(admin, 'pay-1', AFTER_START);
+  await w.bookings.updateStatus(admin, 'bk-1', 'COMPLETED', undefined, AFTER_START);
+  const c = w.rows()[0]!;
+  assert.ok(c.rate.equals(D(40)) && c.amount.equals(D(130.61)));
+  assert.equal(c.rateSource, 'SERVICE');
 });
 
 await check('a2. other order: staff completion first, then the payment that makes it PAID earns; partial payment does not', async () => {

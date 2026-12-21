@@ -1,5 +1,8 @@
-import { Controller, Get, HttpCode, Param, Post, Query } from '@nestjs/common';
-import { ApiConflictResponse, ApiForbiddenResponse, ApiOkResponse, ApiTags } from '@nestjs/swagger';
+import { Body, Controller, Get, HttpCode, Param, Post, Query } from '@nestjs/common';
+import { ApiConflictResponse, ApiForbiddenResponse, ApiOkResponse, ApiProperty, ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
+import { IsNumber, IsOptional, IsString, Matches, Max, MaxLength, Min, MinLength } from 'class-validator';
+import { Trim } from '../common/validation.js';
+import { CommissionPeriodsService, type CommissionAdjustmentDto, type CommissionPeriodDto, type UpcomingCommissionDto } from './commission-periods.service.js';
 import { CurrentUser, Roles, type AuthUser } from '../auth/auth.decorators.js';
 import { ApiAuthErrors, ApiNotFoundError, ApiValidationError, ErrorResponseDto } from '../common/swagger.js';
 import {
@@ -62,5 +65,70 @@ export class MyCommissionsController {
   @ApiForbiddenResponse({ type: ErrorResponseDto, description: 'STAFF_PROFILE_NOT_FOUND' })
   listMine(@CurrentUser() user: AuthUser, @Query() query: CommissionRangeQueryDto): Promise<MyCommissionDto[]> {
     return this.commissions.listMine(user.id, query);
+  }
+}
+
+export class CloseCommissionPeriodDto {
+  @ApiProperty({ example: '2026-12-01' }) @Matches(/^\d{4}-\d{2}-\d{2}$/) from!: string;
+  @ApiProperty({ example: '2026-12-31' }) @Matches(/^\d{4}-\d{2}-\d{2}$/) to!: string;
+}
+export class CreateCommissionAdjustmentDto {
+  @ApiProperty() @IsString() @MaxLength(100) staffId!: string;
+  /** SAR, positive (owed to her) or negative (to take back). */
+  @ApiProperty({ example: -25 }) @IsNumber({ maxDecimalPlaces: 2 }) @Min(-100000) @Max(100000) amount!: number;
+  @ApiProperty() @Trim() @IsString() @MinLength(2) @MaxLength(300) reason!: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(100) bookingId?: string;
+}
+export class AdjustmentsQueryDto {
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(100) staffId?: string;
+}
+
+/** Commission periods (closing), adjustments, and the not-yet-earned estimate. */
+@ApiTags('commissions')
+@Roles('ADMIN')
+@ApiAuthErrors()
+@Controller('commission-periods')
+export class CommissionPeriodsController {
+  constructor(private readonly periods: CommissionPeriodsService) {}
+
+  @Permissions('commissions:read')
+  @Get()
+  list(): Promise<CommissionPeriodDto[]> {
+    return this.periods.list();
+  }
+
+  /** What closing [from, to] would freeze, without closing. */
+  @Permissions('commissions:read')
+  @Get('preview')
+  @ApiValidationError()
+  preview(@Query() q: CloseCommissionPeriodDto) {
+    return this.periods.preview(q.from, q.to);
+  }
+
+  /** Errors: COMMISSION_PERIOD_OVERLAP (409), INVALID_DATE_RANGE (400). */
+  @Permissions('commissions:pay')
+  @Post()
+  @ApiValidationError()
+  close(@CurrentUser() user: AuthUser, @Body() dto: CloseCommissionPeriodDto): Promise<CommissionPeriodDto> {
+    return this.periods.close(user, dto.from, dto.to);
+  }
+
+  @Permissions('commissions:read')
+  @Get('adjustments')
+  adjustments(@Query() q: AdjustmentsQueryDto): Promise<CommissionAdjustmentDto[]> {
+    return this.periods.listAdjustments(q.staffId);
+  }
+
+  @Permissions('commissions:pay')
+  @Post('adjustments')
+  @ApiValidationError()
+  addAdjustment(@CurrentUser() user: AuthUser, @Body() dto: CreateCommissionAdjustmentDto): Promise<CommissionAdjustmentDto> {
+    return this.periods.addAdjustment(user, dto);
+  }
+
+  @Permissions('commissions:read')
+  @Get('upcoming')
+  upcoming(): Promise<UpcomingCommissionDto[]> {
+    return this.periods.upcoming();
   }
 }

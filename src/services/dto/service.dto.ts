@@ -76,6 +76,13 @@ export class CreateServiceDto {
   @Max(100000)
   originalPrice?: number | null;
 
+  @ApiPropertyOptional({ type: Number, nullable: true, description: 'Commission percent for this service (wins over the specialist rate); null = her rate' })
+  @IsOptional()
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0)
+  @Max(100)
+  commissionRate?: number | null;
+
   @ApiProperty({ example: 90 })
   @IsInt()
   @Min(5)
@@ -171,4 +178,5 @@ export class ServiceDto {
   @ApiProperty({ type: String, nullable: true, description: 'Public: null outside the offer window' }) offerStartsAt!: string | null;
   @ApiProperty({ type: String, nullable: true, description: 'Public: null outside the offer window. Show a countdown only when set.' }) offerEndsAt!: string | null;
   @ApiProperty({ description: 'Popularity: confirmed + completed bookings in the last 90 days' }) bookingsCount!: number;
+  @ApiPropertyOptional({ type: Number, nullable: true, description: 'Admins only: commission percent for this service' }) commissionRate?: number | null;
 }

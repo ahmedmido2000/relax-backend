@@ -155,6 +155,8 @@ function toAdminDto(r: Commission, b: { serviceNameAr: string; date: string } | 
     staffName,
     basis: moneyToApi(r.basis),
     rate: Number(r.rate),
+    rateSource: r.rateSource,
+    periodId: r.periodId,
     amount: moneyToApi(r.amount),
     status: r.status,
     earnedAt: r.earnedAt.toISOString(),

@@ -179,7 +179,7 @@ export class StaffController {
   @ApiNotFoundError('STAFF_NOT_FOUND')
   async setWeekly(@CurrentUser() actor: AuthUser, @Param('id') id: string, @Body() dto: SetWeeklyScheduleDto): Promise<ShiftDto[]> {
     await this.assertStaffInScope(actor, id, 'staff:update');
-    return this.schedules.setWeekly(actor, id, dto);
+    return this.schedules.setWeekly(actor, id, dto, null); // her own hours: unlinks any shared schedule
   }
 
   /** Errors: INVALID_DATE_RANGE / SCHEDULE_INVALID_TIME_RANGE (400), SCHEDULE_EXCEPTION_DATE_TAKEN (409). */
