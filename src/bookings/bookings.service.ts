@@ -1,3 +1,4 @@
+import { zoneFeeFor } from '../delivery-zones/delivery-zones.service.js';
 import { randomInt } from 'node:crypto';
 import { AccountService } from '../account/account.service.js';
 import { pageArgs } from '../common/paging.js';
@@ -143,8 +144,14 @@ export class BookingsService {
   }
 
   /** Catalog data for a request (prices from the current catalog; the client never sends amounts). */
-  private async catalog(dto: CreateBookingDto) {
+  private async catalog(dto: CreateBookingDto, customerId?: string) {
     const branch = await this.prisma.branch.findUniqueOrThrow({ where: { id: dto.branchId }, include: { city: true } });
+    // Stage 6: an address with coordinates inside one of the branch's delivery zones takes that zone's fee;
+    // otherwise the city's delivery fee applies as before.
+    const point = dto.addressId && customerId
+      ? await this.prisma.customerAddress.findFirst({ where: { id: dto.addressId, customerId }, select: { latitude: true, longitude: true } })
+      : null;
+    const deliveryFee = (await zoneFeeFor(this.prisma, branch.id, point?.latitude?.toNumber(), point?.longitude?.toNumber())) ?? branch.city.deliveryFee;
     const start = toMinutes(dto.startTime);
     const endOf = (minutes: number) => {
       const end = start + minutes;
@@ -164,6 +171,7 @@ export class BookingsService {
         start,
         ...endOf(pkg.durationMinutes),
         discountable: new Prisma.Decimal(pkg.price),
+        deliveryFee,
       };
     }
     const found = await this.prisma.service.findUniqueOrThrow({ where: { id: dto.serviceId }, include: { addons: true } });
@@ -183,7 +191,7 @@ export class BookingsService {
     });
     const durationMinutes = service.durationMinutes + addons.reduce((sum, a) => sum + a.durationMinutes, 0) + extras.reduce((sum, e) => sum + e.durationMinutes, 0);
     const discountable = extras.reduce((sum, e) => sum.add(e.price), addons.reduce((sum, a) => sum.add(a.price), new Prisma.Decimal(service.price)));
-    return { service, packageId: null as string | null, branch, addons, extras, durationMinutes, start, ...endOf(durationMinutes), discountable };
+    return { service, packageId: null as string | null, branch, addons, extras, durationMinutes, start, ...endOf(durationMinutes), discountable, deliveryFee };
   }
 
   /** Packages are already discounted bundles: no coupon or automatic discount on top (one discount per order). */
@@ -209,7 +217,7 @@ export class BookingsService {
       vatRate: VAT_RATE,
       // AGENTS.md: prices are VAT-inclusive; delivery fee is added before VAT is derived; discounts come first.
       discountable: { amount: moneyToApi(cat.discountable), taxable: true },
-      deliveryFee: { amount: moneyToApi(cat.branch.city.deliveryFee), taxable: true },
+      deliveryFee: { amount: moneyToApi(cat.deliveryFee), taxable: true },
       discountTaxTreatment: 'REDUCES_TAXABLE_BASE',
       coupon: coupon ? { definition: coupon.definition, usage: coupon.usage } : null,
       automaticDiscounts,
@@ -227,7 +235,7 @@ export class BookingsService {
     const query = { serviceId: dto.serviceId, packageId: dto.packageId, branchId: dto.branchId, date: dto.date, addonIds: dto.addonIds ?? [], extraServiceIds: dto.extraServiceIds ?? [], startTime: dto.startTime };
     this.assertDiscountsAllowed(dto);
     if ((await this.availability.staffAvailableAt(query, now)).length === 0) throw slotUnavailable();
-    const cat = await this.catalog(dto);
+    const cat = await this.catalog(dto, customer.id);
     const coupon = dto.couponCode ? await loadCoupon(this.prisma, dto.couponCode, customer.id, false) : null;
     if (dto.couponCode && !coupon) throw couponNotApplicable('NOT_FOUND');
     const p = this.price(cat, coupon, cat.packageId ? [] : await loadAutomaticDiscounts(this.prisma, { serviceIds: [cat.service.id, ...cat.extras.map((e) => e.serviceId)], date: dto.date, startTime: dto.startTime }), now);
@@ -272,7 +280,7 @@ export class BookingsService {
       : [...(await this.availability.staffAvailableAt(query, now))].sort().filter((id) => !opts.staffId || id === opts.staffId);
     if (candidates.length === 0) throw slotUnavailable();
 
-    const listed = await this.catalog(dto);
+    const listed = await this.catalog(dto, customer.id);
     const priceOverride = opts.servicePrice !== undefined && !new Prisma.Decimal(opts.servicePrice).equals(listed.service.price) ? new Prisma.Decimal(opts.servicePrice) : null;
     const cat = priceOverride
       ? {

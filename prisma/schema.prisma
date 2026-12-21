@@ -162,6 +162,7 @@ model Branch {
   createdAt             DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt             DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 
+  deliveryZones DeliveryZone[]
   city            City             @relation(fields: [cityId], references: [id], onDelete: Restrict)
   staff           Staff[]
   holidays        Holiday[]
@@ -1577,4 +1578,25 @@ model CampaignRecipient {
   @@id([campaignId, userId])
   @@index([userId])
   @@map("campaign_recipients")
+}
+
+// ───────────── Delivery zones ─────────────
+
+/// A drawn area served by a branch with its own delivery fee. Used when the booking address has coordinates inside it;
+/// otherwise the city's delivery fee applies as before.
+model DeliveryZone {
+  id        String   @id @default(cuid())
+  nameAr    String   @map("name_ar")
+  branchId  String   @map("branch_id")
+  fee       Decimal  @db.Decimal(12, 2)
+  /// Ring of [longitude, latitude] points (GeoJSON order), at least 3, not closed.
+  polygon   Json
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  branch Branch @relation(fields: [branchId], references: [id], onDelete: Cascade)
+
+  @@index([branchId])
+  @@map("delivery_zones")
 }
