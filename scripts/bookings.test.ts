@@ -137,6 +137,24 @@ await check('successful booking: PENDING, staff assigned, times with explicit +0
   assert.ok(db.tables.auditLog!.some((a) => a.action === 'BOOKING_CREATED' && a.entityType === 'BOOKING'));
 });
 
+await check('several services in one visit: minutes and prices add up, one delivery fee, only a specialist who does all of them', async () => {
+  const { db, service } = world();
+  db.tables.service!.push({ id: 'srv-2', nameAr: 'حمام مغربي', active: true, durationMinutes: 45, price: D(200), category: { id: 'cat', active: true }, addons: [] });
+  // Only st-b does both services.
+  db.tables.staffService!.push({ staffId: 'st-b', serviceId: 'srv-2' });
+  const b = await service.create(alice, req({ addonIds: ['add-1'], extraServiceIds: ['srv-2'] }), NOW);
+  assert.equal(b.durationMinutes, 60 + 30 + 45);
+  assert.equal(b.endTime, '12:15');
+  assert.equal(b.serviceNameAr, 'مساج + حمام مغربي');
+  assert.deepEqual(b.extraServices, [{ serviceId: 'srv-2', nameAr: 'حمام مغربي', price: 200, durationMinutes: 45 }]);
+  assert.equal(b.pricing.discountableAmount, 300 + 75.5 + 200);
+  assert.equal(b.pricing.deliveryFee, 25);
+  assert.equal(db.tables.booking![0]!.staffId, 'st-b');
+  // The main service twice, an inactive one, or extras with a package are refused.
+  await rejects(service.create(alice, req({ extraServiceIds: ['srv'], startTime: '13:00' }), NOW), 'VALIDATION_FAILED');
+  await rejects(service.create(alice, req({ extraServiceIds: ['srv-off'], startTime: '13:00' }), NOW), 'SERVICE_NOT_FOUND');
+});
+
 await check('customer choice of specialist: refused while the dashboard setting is off, honoured when on', async () => {
   const { db, availability } = world();
   const audit = new AuditService(db as never);

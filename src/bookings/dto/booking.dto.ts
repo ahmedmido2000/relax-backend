@@ -39,6 +39,10 @@ export class CreateBookingDto {
   @ApiPropertyOptional({ type: [String] })
   @IsOptional() @IsArray() @ArrayMaxSize(10) @ArrayUnique() @IsString({ each: true }) @MaxLength(100, { each: true })
   addonIds?: string[];
+  /** Checkout: more services in the same visit, after the main one (max 4, not with a package). */
+  @ApiPropertyOptional({ type: [String] })
+  @IsOptional() @IsArray() @ArrayMaxSize(4) @ArrayUnique() @IsString({ each: true }) @MaxLength(100, { each: true })
+  extraServiceIds?: string[];
   @ApiPropertyOptional({ maxLength: 500 }) @IsOptional() @Trim() @IsString() @MaxLength(500) notes?: string;
   /**
    * A specific specialist; she must be free at that time. Omitted = the first free one. Customers may send it only
@@ -154,6 +158,14 @@ export class AdminMoveBookingDto {
   @ApiPropertyOptional({ maxLength: 500 }) @IsOptional() @Trim() @IsString() @MaxLength(500) reason?: string;
 }
 
+/** A service added to the visit at checkout (copy at booking time). */
+export class BookingExtraServiceDto {
+  @ApiProperty() serviceId!: string;
+  @ApiProperty() nameAr!: string;
+  @ApiProperty({ description: 'SAR, VAT-inclusive' }) price!: number;
+  @ApiProperty() durationMinutes!: number;
+}
+
 export class BookingAddonDto {
   @ApiProperty() id!: string;
   @ApiProperty() nameAr!: string;
@@ -195,6 +207,7 @@ export class CustomerBookingDto {
   @ApiProperty() serviceNameAr!: string;
   @ApiProperty() branchId!: string;
   @ApiProperty({ type: [BookingAddonDto] }) addons!: BookingAddonDto[];
+  @ApiProperty({ type: [BookingExtraServiceDto] }) extraServices!: BookingExtraServiceDto[];
   @ApiProperty({ type: BookingPricingDto }) pricing!: BookingPricingDto;
   @ApiProperty({ type: String, nullable: true }) customerNotes!: string | null;
   @ApiProperty({ type: String, nullable: true, enum: ['CASH', 'BANK_TRANSFER'] }) preferredPaymentMethod!: string | null;

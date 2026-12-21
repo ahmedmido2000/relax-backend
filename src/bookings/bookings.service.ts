@@ -151,6 +151,7 @@ export class BookingsService {
         packageId: pkg.id as string | null,
         branch,
         addons: [] as { id: string; nameAr: string; price: Prisma.Decimal; durationMinutes: number }[],
+        extras: [] as ExtraService[],
         durationMinutes: pkg.durationMinutes,
         start,
         ...endOf(pkg.durationMinutes),
@@ -162,9 +163,19 @@ export class BookingsService {
     const branchPrice = await this.prisma.serviceBranchPrice.findUnique({ where: { serviceId_branchId: { serviceId: found.id, branchId: branch.id } }, select: { price: true } });
     const service = branchPrice ? { ...found, price: branchPrice.price } : found;
     const addons = (dto.addonIds ?? []).map((id) => service.addons.find((a) => a.id === id)!);
-    const durationMinutes = service.durationMinutes + addons.reduce((sum, a) => sum + a.durationMinutes, 0);
-    const discountable = addons.reduce((sum, a) => sum.add(a.price), new Prisma.Decimal(service.price));
-    return { service, packageId: null as string | null, branch, addons, durationMinutes, start, ...endOf(durationMinutes), discountable };
+    // Checkout: more services in the same visit, each at its branch price when set (availability validated them).
+    const extraIds = dto.extraServiceIds ?? [];
+    const extraRows = extraIds.length ? await this.prisma.service.findMany({ where: { id: { in: extraIds } }, select: { id: true, nameAr: true, price: true, durationMinutes: true } }) : [];
+    const extraPrices = extraIds.length
+      ? await this.prisma.serviceBranchPrice.findMany({ where: { branchId: branch.id, serviceId: { in: extraIds } }, select: { serviceId: true, price: true } })
+      : [];
+    const extras: ExtraService[] = extraIds.map((id) => {
+      const r = extraRows.find((x) => x.id === id)!;
+      return { serviceId: r.id, nameAr: r.nameAr, price: extraPrices.find((p) => p.serviceId === id)?.price ?? r.price, durationMinutes: r.durationMinutes };
+    });
+    const durationMinutes = service.durationMinutes + addons.reduce((sum, a) => sum + a.durationMinutes, 0) + extras.reduce((sum, e) => sum + e.durationMinutes, 0);
+    const discountable = extras.reduce((sum, e) => sum.add(e.price), addons.reduce((sum, a) => sum.add(a.price), new Prisma.Decimal(service.price)));
+    return { service, packageId: null as string | null, branch, addons, extras, durationMinutes, start, ...endOf(durationMinutes), discountable };
   }
 
   /** Packages are already discounted bundles: no coupon or automatic discount on top (one discount per order). */
@@ -205,7 +216,7 @@ export class BookingsService {
    * Read-only: no row is written or locked and no coupon use is reserved, so the booking re-checks everything.
    */
   async quote(customer: AuthUser, dto: CreateBookingDto, now: Date = new Date()): Promise<BookingQuoteDto> {
-    const query = { serviceId: dto.serviceId, packageId: dto.packageId, branchId: dto.branchId, date: dto.date, addonIds: dto.addonIds ?? [], startTime: dto.startTime };
+    const query = { serviceId: dto.serviceId, packageId: dto.packageId, branchId: dto.branchId, date: dto.date, addonIds: dto.addonIds ?? [], extraServiceIds: dto.extraServiceIds ?? [], startTime: dto.startTime };
     this.assertDiscountsAllowed(dto);
     if ((await this.availability.staffAvailableAt(query, now)).length === 0) throw slotUnavailable();
     const cat = await this.catalog(dto);
@@ -240,7 +251,7 @@ export class BookingsService {
       await this.bookingSettings.assertStaffChoiceAllowed();
     }
     opts = { ...opts, staffId: opts.staffId ?? dto.staffId };
-    const query = { serviceId: dto.serviceId, packageId: dto.packageId, branchId: dto.branchId, date: dto.date, addonIds: dto.addonIds ?? [], startTime: dto.startTime };
+    const query = { serviceId: dto.serviceId, packageId: dto.packageId, branchId: dto.branchId, date: dto.date, addonIds: dto.addonIds ?? [], extraServiceIds: dto.extraServiceIds ?? [], startTime: dto.startTime };
     // Validates service + category, add-ons, branch + city, date window, schedules, holidays and existing bookings.
     const candidates = [...(await this.availability.staffAvailableAt(query, now))].sort().filter((id) => !opts.staffId || id === opts.staffId);
     if (candidates.length === 0) throw slotUnavailable();
@@ -251,10 +262,10 @@ export class BookingsService {
       ? {
           ...listed,
           service: { ...listed.service, price: priceOverride },
-          discountable: listed.addons.reduce((sum, a) => sum.add(a.price), priceOverride),
+          discountable: listed.extras.reduce((sum, e) => sum.add(e.price), listed.addons.reduce((sum, a) => sum.add(a.price), priceOverride)),
         }
       : listed;
-    const { service, branch, addons, durationMinutes, start, end, endTime } = cat;
+    const { service, branch, addons, extras, durationMinutes, start, end, endTime } = cat;
     const startsAt = new Date(toInstant(dto.date, start));
     const endsAt = new Date(toInstant(dto.date, end));
 
@@ -316,8 +327,11 @@ export class BookingsService {
             createdByUserId: opts.createdByUserId ?? null,
             paidAmount: new Prisma.Decimal(0),
             paymentStatus: 'UNPAID', // P5: updated only by confirmed manual payments
-            serviceNameAr: service.nameAr,
+            serviceNameAr: [service.nameAr, ...extras.map((e) => e.nameAr)].join(' + '),
             servicePrice: service.price,
+            extraServices: extras.length
+              ? (extras.map((e) => ({ ...e, price: moneyToApi(e.price) })) as unknown as Prisma.InputJsonValue)
+              : undefined,
             discountableAmount: moneyFromApi(p.discountableAmount),
             discountAmount: moneyFromApi(p.discountAmount),
             discountSource: p.discount?.source ?? null,
@@ -427,7 +441,7 @@ export class BookingsService {
     const query = {
       ...(booking.packageId ? { packageId: booking.packageId } : { serviceId: booking.serviceId }),
       branchId: booking.branchId, date: dto.date, startTime: dto.startTime,
-      addonIds: booking.addons.map((a) => a.addonId), excludeBookingId: id,
+      addonIds: booking.addons.map((a) => a.addonId), extraServiceIds: extraServiceIdsOf(booking), excludeBookingId: id,
     };
     const ordered = (ids: string[]) => [...ids].sort((a, b) => (a === booking.staffId ? -1 : b === booking.staffId ? 1 : a.localeCompare(b)));
     const candidates = ordered(await this.availability.staffAvailableAt(query, now));
@@ -567,7 +581,7 @@ export class BookingsService {
     const addons = await this.prisma.bookingAddon.findMany({ where: { bookingId: id } });
     const query = {
       ...(booking.packageId ? { packageId: booking.packageId } : { serviceId: booking.serviceId }),
-      branchId: booking.branchId, date, startTime, addonIds: addons.map((a) => a.addonId), excludeBookingId: id,
+      branchId: booking.branchId, date, startTime, addonIds: addons.map((a) => a.addonId), extraServiceIds: extraServiceIdsOf(booking), excludeBookingId: id,
     };
     const timeChanged = date !== fromDbDate(booking.date) || startTime !== booking.startTime;
     const pick = (ids: string[]) =>
@@ -941,6 +955,12 @@ function toPricingDto(p: PricingBreakdown, couponCode: string | null): BookingQu
 }
 
 const notFound = () => new AppException(ErrorCode.BOOKING_NOT_FOUND, HttpStatus.NOT_FOUND);
+type ExtraService = { serviceId: string; nameAr: string; price: Prisma.Decimal; durationMinutes: number };
+/** Services added to the visit at checkout, as stored on the booking (empty for older bookings). */
+function extraServicesOf(b: Pick<Booking, 'extraServices'>): { serviceId: string; nameAr: string; price: number; durationMinutes: number }[] {
+  return Array.isArray(b.extraServices) ? (b.extraServices as unknown as { serviceId: string; nameAr: string; price: number; durationMinutes: number }[]) : [];
+}
+const extraServiceIdsOf = (b: Pick<Booking, 'extraServices'>) => extraServicesOf(b).map((e) => e.serviceId);
 const slotUnavailable = () => new AppException(ErrorCode.BOOKING_SLOT_UNAVAILABLE, HttpStatus.CONFLICT);
 
 function toCustomerDto(b: BookingRow): CustomerBookingDto {
@@ -958,6 +978,7 @@ function toCustomerDto(b: BookingRow): CustomerBookingDto {
     serviceNameAr: b.serviceNameAr,
     branchId: b.branchId,
     addons: b.addons.map((a) => ({ id: a.addonId, nameAr: a.nameAr, price: moneyToApi(a.price), durationMinutes: a.durationMinutes })),
+    extraServices: extraServicesOf(b),
     pricing: {
       discountableAmount: moneyToApi(b.discountableAmount),
       discountAmount: moneyToApi(b.discountAmount),

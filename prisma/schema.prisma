@@ -574,6 +574,9 @@ model Booking {
   preferredPaymentMethod String?              @map("preferred_payment_method") @db.VarChar(20)
   /// Checkout: the booking is a gift. { recipientName, recipientPhone, recipientEmail?, fromName?, message? }
   gift                   Json?
+  /// Checkout: more services in the same visit, after the main one (same specialist, prices and minutes added).
+  /// Copy at booking time: [{ serviceId, nameAr, price, durationMinutes }]. serviceNameAr then reads "A + B".
+  extraServices          Json?                @map("extra_services")
   /// Site: the saved address chosen at booking (may be deleted later) and a copy of it as it was then.
   addressId              String?              @map("address_id")
   addressSnapshot        Json?                @map("address_snapshot")

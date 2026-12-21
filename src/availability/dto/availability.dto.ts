@@ -21,6 +21,15 @@ export class AvailabilityQueryDto {
   @IsString({ each: true })
   @MaxLength(100, { each: true })
   addonIds?: string[];
+  @ApiPropertyOptional({ description: 'Comma-separated ids of more services in the same visit (not with a package)', example: 'srv-2,srv-3' })
+  @IsOptional()
+  @Transform(({ value }) => (typeof value === 'string' ? value.split(',').map((s) => s.trim()).filter(Boolean) : value))
+  @IsArray()
+  @ArrayMaxSize(4)
+  @ArrayUnique()
+  @IsString({ each: true })
+  @MaxLength(100, { each: true })
+  extraServiceIds?: string[];
 }
 
 export class SlotDto {

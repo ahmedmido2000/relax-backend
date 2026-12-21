@@ -57,7 +57,7 @@ export class BookingSettingsService {
   }
 
   /** Specialists free at that exact time (same checks as booking), with name and rating. */
-  async staffOptions(query: { serviceId?: string; packageId?: string; branchId: string; date: string; startTime: string; addonIds?: string[] }, now = new Date()): Promise<StaffOptionDto[]> {
+  async staffOptions(query: { serviceId?: string; packageId?: string; branchId: string; date: string; startTime: string; addonIds?: string[]; extraServiceIds?: string[] }, now = new Date()): Promise<StaffOptionDto[]> {
     await this.assertStaffChoiceAllowed();
     const ids = await this.availability.staffAvailableAt({ ...query, addonIds: query.addonIds ?? [] }, now);
     if (ids.length === 0) return [];

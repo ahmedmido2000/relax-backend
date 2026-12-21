@@ -41,6 +41,8 @@ export interface AvailabilityQuery {
   branchId: string;
   date: string;
   addonIds?: string[];
+  /** Checkout: more services in the same visit (one specialist who does all of them; minutes added). Not with a package. */
+  extraServiceIds?: string[];
   /** Slice 3 (reschedule): the booking being moved does not block its own new time. */
   excludeBookingId?: string;
 }
@@ -126,9 +128,13 @@ export class AvailabilityService {
    * What is being booked: a service (+ its active add-ons) or a package (slice 2: public package, its own duration, no
    * add-ons). Same visibility rules as the catalog: inactive services or categories make it unavailable.
    */
-  async resolveOffer(query: Pick<AvailabilityQuery, 'serviceId' | 'packageId' | 'addonIds'>): Promise<{ serviceIds: string[]; durationMinutes: number }> {
+  async resolveOffer(query: Pick<AvailabilityQuery, 'serviceId' | 'packageId' | 'addonIds' | 'extraServiceIds'>): Promise<{ serviceIds: string[]; durationMinutes: number }> {
     if (Boolean(query.serviceId) === Boolean(query.packageId)) {
       throw new AppException(ErrorCode.VALIDATION_FAILED, HttpStatus.BAD_REQUEST, { reason: 'SERVICE_OR_PACKAGE' });
+    }
+    const extraIds = query.extraServiceIds ?? [];
+    if (extraIds.length > 0 && (query.packageId || extraIds.includes(query.serviceId!) || new Set(extraIds).size !== extraIds.length)) {
+      throw new AppException(ErrorCode.VALIDATION_FAILED, HttpStatus.BAD_REQUEST, { fields: [{ field: 'extraServiceIds', errors: ['invalid'] }] });
     }
     if (query.packageId) {
       if ((query.addonIds ?? []).length > 0) throw new AppException(ErrorCode.ADDON_NOT_FOUND, HttpStatus.BAD_REQUEST);
@@ -147,7 +153,14 @@ export class AvailabilityService {
     const addonIds = query.addonIds ?? [];
     const addons = addonIds.map((id) => service.addons.find((a) => a.id === id && a.active));
     if (addons.some((a) => !a)) throw new AppException(ErrorCode.ADDON_NOT_FOUND, HttpStatus.BAD_REQUEST);
-    return { serviceIds: [service.id], durationMinutes: service.durationMinutes + addons.reduce((sum, a) => sum + (a?.durationMinutes ?? 0), 0) };
+    const extras = extraIds.length
+      ? await this.prisma.service.findMany({ where: { id: { in: extraIds }, active: true, category: { active: true } }, select: { id: true, durationMinutes: true } })
+      : [];
+    if (extras.length !== extraIds.length) throw new AppException(ErrorCode.SERVICE_NOT_FOUND, HttpStatus.NOT_FOUND);
+    return {
+      serviceIds: [service.id, ...extraIds],
+      durationMinutes: service.durationMinutes + addons.reduce((sum, a) => sum + (a?.durationMinutes ?? 0), 0) + extras.reduce((sum, e) => sum + e.durationMinutes, 0),
+    };
   }
 
   private async buildDayInput(query: AvailabilityQuery, now: Date): Promise<{ input: DayAvailabilityInput }> {

@@ -65,7 +65,8 @@ export class FakePrisma {
       }
       // Compound unique keys (e.g. customerId_requestKey: { customerId, requestKey }) match their fields.
       if (key.includes('_')) return this.match(table, row, cond as Row);
-      const rel = this.relation(table, key, row);
+      // A relation resolver, else an object embedded in the row (e.g. service.category in the tests' seed data).
+      const rel = this.relation(table, key, row) ?? (value && typeof value === 'object' ? (value as Row) : undefined);
       return rel != null && !Array.isArray(rel) && this.match(key === 'actor' ? 'user' : key, rel, cond);
     });
   }
