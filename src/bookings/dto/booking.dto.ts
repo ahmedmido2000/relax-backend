@@ -79,6 +79,8 @@ export class UpdateStaffBookingStatusDto {
   @ApiProperty({ enum: ['ON_THE_WAY', 'IN_PROGRESS', 'COMPLETED', 'NO_SHOW'] })
   @IsIn(['ON_THE_WAY', 'IN_PROGRESS', 'COMPLETED', 'NO_SHOW'])
   status!: 'ON_THE_WAY' | 'IN_PROGRESS' | 'COMPLETED' | 'NO_SHOW';
+  /** COMPLETED: the customer's 4-digit code (required when the dashboard asks for it). */
+  @ApiPropertyOptional({ example: '4821' }) @IsOptional() @Matches(/^\d{4}$/) completionCode?: string;
 }
 
 /** Staff declines an assigned booking (optional reason for the admin). */
@@ -150,6 +152,11 @@ export class AdminCreateBookingDto extends CreateBookingDto {
    */
   @ApiPropertyOptional({ example: 250, description: 'SAR, VAT-inclusive; overrides the catalog price for this booking' })
   @IsOptional() @IsNumber({ maxDecimalPlaces: 2 }) @Min(0) @Max(100000) servicePrice?: number;
+  /**
+   * Dashboard: book this specialist at this time even if she is not free by the schedule (off hours, holiday,
+   * overlapping booking). Needs staffId. The booking is marked availabilityOverridden.
+   */
+  @ApiPropertyOptional() @IsOptional() @IsBoolean() overrideAvailability?: boolean;
 }
 
 /** Dashboard: PATCH /bookings/:id/assignment. Move the booking and/or give it to another specialist. */
@@ -196,6 +203,8 @@ export class BookingQuoteDto {
 /** Customer view: no staff identity, no internal pricing breakdown. */
 export class CustomerBookingDto {
   @ApiProperty() id!: string;
+  /** 4-digit code she gives the specialist at the end of the visit (null on older bookings). Never sent to staff. */
+  @ApiProperty({ type: String, nullable: true }) completionCode!: string | null;
   /** Slice 2: set for a package booking (serviceNameAr / servicePrice then hold the package). */
   @ApiProperty({ type: String, nullable: true }) packageId!: string | null;
   @ApiProperty({ enum: BookingStatus }) status!: BookingStatus;
@@ -244,6 +253,7 @@ export class AdminBookingDto extends CustomerBookingDto {
   @ApiProperty({ type: String, nullable: true }) cancelledByUserId!: string | null;
   @ApiProperty({ type: String, nullable: true }) cancellationReason!: string | null;
   @ApiProperty({ type: String, nullable: true, description: 'Dashboard order stage (GET /order-stages)' }) stageId!: string | null;
+  @ApiProperty({ description: 'Created by an admin outside the normal availability' }) availabilityOverridden!: boolean;
   @ApiProperty({ description: 'P1 engine breakdown' }) pricingBreakdown!: unknown;
   @ApiProperty({ type: () => CustomerContactDto, nullable: true, description: 'Admin only. Null if the account no longer exists.' })
   customer!: CustomerContactDto | null;

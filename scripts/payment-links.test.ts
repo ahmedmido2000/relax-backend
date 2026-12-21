@@ -25,8 +25,12 @@ const admin: AuthUser = { id: 'adm', role: 'ADMIN' };
 const NOW = new Date('2037-01-01T10:00:00Z');
 const config = { get: (k: string) => ({ SITE_BASE_URL: 'http://site.test', PORT: '4000' } as Record<string, string>)[k] };
 
+class Db extends FakePrisma {
+  payment = (this as unknown as { model: (t: string, p: string) => unknown }).model('payment', 'pay');
+}
+
 function world(gateway: DevGateway | null = new DevGateway()) {
-  const db = new FakePrisma();
+  const db = new Db();
   db.tables.user!.push({ id: 'cust', name: 'نورة العتيبي', phone: '+966500000001', email: null, active: true });
   db.tables.booking!.push({
     id: 'bk', customerId: 'cust', branchId: 'br', status: 'CONFIRMED', totalPayable: D(299), paidAmount: D(0), paymentStatus: 'UNPAID',

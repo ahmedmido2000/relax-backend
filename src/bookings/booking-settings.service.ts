@@ -8,6 +8,8 @@ import { PrismaService } from '../prisma/prisma.service.js';
 
 export interface BookingSettingsDto {
   allowStaffChoice: boolean;
+  /** The specialist must enter the customer's 4-digit code to mark the visit completed. */
+  requireCompletionCode: boolean;
 }
 
 /** A specialist the customer may pick: name and rating only (management: no photo). */
@@ -32,7 +34,7 @@ export class BookingSettingsService {
   async get(): Promise<BookingSettingsDto> {
     if (this.cache && Date.now() - this.cache.at < CACHE_MS) return this.cache.value;
     const row = await this.prisma.bookingSettings.findUnique({ where: { id: ID } });
-    const value = { allowStaffChoice: row?.allowStaffChoice ?? false };
+    const value = { allowStaffChoice: row?.allowStaffChoice ?? false, requireCompletionCode: row?.requireCompletionCode ?? false };
     this.cache = { at: Date.now(), value };
     return value;
   }
@@ -40,11 +42,19 @@ export class BookingSettingsService {
   async set(actor: AuthUser, input: Partial<BookingSettingsDto>): Promise<BookingSettingsDto> {
     await this.prisma.$transaction(async (tx) => {
       const before = await tx.bookingSettings.findUnique({ where: { id: ID } });
-      const data = { ...(input.allowStaffChoice !== undefined ? { allowStaffChoice: input.allowStaffChoice } : {}), updatedByUserId: actor.id };
+      const data = {
+        ...(input.allowStaffChoice !== undefined ? { allowStaffChoice: input.allowStaffChoice } : {}),
+        ...(input.requireCompletionCode !== undefined ? { requireCompletionCode: input.requireCompletionCode } : {}),
+        updatedByUserId: actor.id,
+      };
       await tx.bookingSettings.upsert({ where: { id: ID }, create: { id: ID, ...data }, update: data });
       await this.audit.record(tx, {
         actorUserId: actor.id, action: 'BOOKING_SETTINGS_UPDATED', entityType: 'BOOKING_SETTINGS', entityId: ID,
-        before: { allowStaffChoice: before?.allowStaffChoice ?? false }, after: { allowStaffChoice: input.allowStaffChoice ?? before?.allowStaffChoice ?? false },
+        before: { allowStaffChoice: before?.allowStaffChoice ?? false, requireCompletionCode: before?.requireCompletionCode ?? false },
+        after: {
+          allowStaffChoice: input.allowStaffChoice ?? before?.allowStaffChoice ?? false,
+          requireCompletionCode: input.requireCompletionCode ?? before?.requireCompletionCode ?? false,
+        },
       });
     });
     this.cache = null;

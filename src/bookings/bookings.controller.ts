@@ -140,7 +140,7 @@ export class StaffBookingsController {
   @ApiNotFoundError('BOOKING_NOT_FOUND')
   @ApiConflictResponse({ type: ErrorResponseDto, description: 'BOOKING_INVALID_TRANSITION (not CONFIRMED, not started yet, or changed concurrently)' })
   updateStatus(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: UpdateStaffBookingStatusDto): Promise<StaffBookingDto> {
-    return this.bookings.updateStatusAsStaff(user, id, dto.status);
+    return this.bookings.updateStatusAsStaff(user, id, dto.status, undefined, dto.completionCode);
   }
 
   /** Decline an assigned booking before it starts; it returns to PENDING for the admin to reassign. */

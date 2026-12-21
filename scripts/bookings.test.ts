@@ -15,7 +15,7 @@ import { checkAdminTransition, customerCancellationFeePercent } from '../src/boo
 import { PrismaBookingsBusySource } from '../src/bookings/bookings-busy.source.js';
 import { BookingsController, MyBookingsController, StaffBookingsController } from '../src/bookings/bookings.controller.js';
 import { BookingsService, MAX_ACTIVE_BOOKINGS_PER_CUSTOMER, VAT_RATE } from '../src/bookings/bookings.service.js';
-import { CreateBookingDto, UpdateStaffBookingStatusDto } from '../src/bookings/dto/booking.dto.js';
+import { AdminCreateBookingDto, CreateBookingDto, UpdateStaffBookingStatusDto } from '../src/bookings/dto/booking.dto.js';
 import { appValidationPipe } from '../src/common/validation.js';
 import { Prisma } from '../src/generated/prisma/client.js';
 import { CustomerNotifier } from '../src/notifications/customer-notifier.service.js';
@@ -1038,6 +1038,37 @@ await check('reschedule: another staff member when the current one is busy; refu
   await rejects(service.rescheduleOwn(bob, mine.id, { date: DATE, startTime: '10:00' }, NOW), 'BOOKING_NOT_FOUND', 404);
   const late = new Date('2037-12-01T00:30:00Z'); // 03:30 Riyadh, under 12 h before 12:00
   await rejects(service.rescheduleOwn(alice, mine.id, { date: DATE, startTime: '13:00' }, late), 'BOOKING_CANNOT_RESCHEDULE', 409);
+});
+
+await check('completion code: 4 digits on every booking, never shown to staff; required to complete only when the setting is on', async () => {
+  const { db, a } = await staffWorld();
+  assert.match(a.completionCode ?? '', /^\d{4}$/);
+  const availability = new AvailabilityService(db as never, new PrismaBookingsBusySource(db as never));
+  let required = true;
+  const settings = { get: async () => ({ allowStaffChoice: false, requireCompletionCode: required }) };
+  const service = new BookingsService(db as never, availability, new AuditService(db as never), undefined, undefined, undefined, undefined, settings as never);
+  assert.ok(!JSON.stringify(await service.getForStaff('u-staff-a', a.id)).includes(a.completionCode!), 'staff never sees the code');
+  await service.updateStatus(admin, a.id, 'CONFIRMED', undefined, NOW);
+  await rejects(service.updateStatusAsStaff(staffA, a.id, 'COMPLETED', AFTER_START), 'COMPLETION_CODE_INVALID', 409);
+  const wrong = a.completionCode === '0000' ? '1111' : '0000';
+  await rejects(service.updateStatusAsStaff(staffA, a.id, 'COMPLETED', AFTER_START, wrong), 'COMPLETION_CODE_INVALID', 409);
+  assert.equal((await service.updateStatusAsStaff(staffA, a.id, 'COMPLETED', AFTER_START, a.completionCode!)).status, 'COMPLETED');
+  required = false;
+  void required;
+});
+
+await check('override availability: the admin books a busy / off-hours specialist; marked; needs a staffId', async () => {
+  const { db, service } = world();
+  await service.create(alice, req(), NOW); // st-a busy at 10:00
+  const busy = Object.assign(new AdminCreateBookingDto(), { ...req({ startTime: '10:00' }), customerId: 'cust-bob', source: 'PHONE', staffId: 'st-a' });
+  db.tables.user!.push({ id: 'cust-bob', name: 'منى', phone: null, role: 'CLIENT', active: true });
+  await rejects(service.adminCreate(admin, busy, NOW), 'BOOKING_SLOT_UNAVAILABLE', 409);
+  const forced = await service.adminCreate(admin, Object.assign(busy, { overrideAvailability: true }), NOW);
+  assert.equal(forced.staffId, 'st-a');
+  assert.equal(forced.availabilityOverridden, true);
+  const offHours = await service.adminCreate(admin, Object.assign(new AdminCreateBookingDto(), { ...req({ startTime: '20:00' }), customerId: 'cust-bob', source: 'PHONE', staffId: 'st-b', overrideAvailability: true }), NOW);
+  assert.equal(offHours.startTime, '20:00');
+  await rejects(service.adminCreate(admin, Object.assign(new AdminCreateBookingDto(), { ...req({ startTime: '13:00' }), customerId: 'cust-bob', source: 'PHONE', overrideAvailability: true }), NOW), 'VALIDATION_FAILED', 400);
 });
 
 console.log(`\n${passed} checks passed`);

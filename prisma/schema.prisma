@@ -602,6 +602,10 @@ model Booking {
   dayReminderSentAt      DateTime?            @map("day_reminder_sent_at") @db.Timestamptz(3)
   /// Admins were told that this booking is still unconfirmed shortly before its start (sent once).
   pendingAlertSentAt     DateTime?            @map("pending_alert_sent_at") @db.Timestamptz(3)
+  /// 4-digit code the customer gives the specialist at the end of the visit (checked when she marks it completed).
+  completionCode         String?              @map("completion_code") @db.VarChar(4)
+  /// Dashboard: created outside the normal availability (the admin overrode it). Shown as a mark on the booking.
+  availabilityOverridden Boolean              @default(false) @map("availability_overridden")
   createdAt              DateTime             @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt              DateTime             @updatedAt @map("updated_at") @db.Timestamptz(3)
 
@@ -1271,6 +1275,8 @@ model BookingSettings {
   id               String   @id
   /// Customers may pick their specialist (name and rating shown, no photo, no extra fee).
   allowStaffChoice Boolean  @default(false) @map("allow_staff_choice")
+  /// The specialist must enter the customer's 4-digit completion code to mark a visit completed.
+  requireCompletionCode Boolean @default(false) @map("require_completion_code")
   updatedByUserId  String?  @map("updated_by_user_id")
   updatedAt        DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 

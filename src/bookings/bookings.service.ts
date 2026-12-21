@@ -1,3 +1,4 @@
+import { randomInt } from 'node:crypto';
 import { AccountService } from '../account/account.service.js';
 import { pageArgs } from '../common/paging.js';
 import type { AddressDto } from '../account/dto/account.dto.js';
@@ -69,6 +70,13 @@ export interface CreateOptions {
   confirm?: boolean;
   /** Dashboard only: service / package price (SAR, VAT-inclusive) set by the admin instead of the catalog price. */
   servicePrice?: number;
+  /** Dashboard only: book opts.staffId at this time even if the schedule says she is not free. */
+  overrideAvailability?: boolean;
+}
+
+/** 4 random digits (crypto), e.g. "0473". */
+export function newCompletionCode(): string {
+  return String(randomInt(0, 10_000)).padStart(4, '0');
 }
 
 /** Internal: the request key was already used; the caller returns the existing booking. */
@@ -253,7 +261,15 @@ export class BookingsService {
     opts = { ...opts, staffId: opts.staffId ?? dto.staffId };
     const query = { serviceId: dto.serviceId, packageId: dto.packageId, branchId: dto.branchId, date: dto.date, addonIds: dto.addonIds ?? [], extraServiceIds: dto.extraServiceIds ?? [], startTime: dto.startTime };
     // Validates service + category, add-ons, branch + city, date window, schedules, holidays and existing bookings.
-    const candidates = [...(await this.availability.staffAvailableAt(query, now))].sort().filter((id) => !opts.staffId || id === opts.staffId);
+    const override = !!opts.overrideAvailability;
+    if (override) {
+      // The admin overrides the schedule: only this specialist, who must exist, be active and work in this branch.
+      const s = opts.staffId ? await this.prisma.staff.findUnique({ where: { id: opts.staffId }, select: { active: true, branchId: true } }) : null;
+      if (!s || !s.active || (s.branchId && s.branchId !== dto.branchId)) throw new AppException(ErrorCode.STAFF_NOT_FOUND, HttpStatus.NOT_FOUND);
+    }
+    const candidates = override
+      ? [opts.staffId!]
+      : [...(await this.availability.staffAvailableAt(query, now))].sort().filter((id) => !opts.staffId || id === opts.staffId);
     if (candidates.length === 0) throw slotUnavailable();
 
     const listed = await this.catalog(dto);
@@ -302,12 +318,12 @@ export class BookingsService {
         // Batch 3c: re-check the staff member's availability under the lock. Time-off, exceptions, weekly shifts and
         // deactivation are written under the same staff lock, so a change committed after the pre-check is seen here,
         // and a later one waits for this booking (and then refuses to strand it).
-        if (!(await this.availability.staffAvailableAt(query, now)).includes(staffId)) continue;
+        if (!override && !(await this.availability.staffAvailableAt(query, now)).includes(staffId)) continue;
         const taken = await tx.booking.findMany({
           where: { staffId, date: toDbDate(dto.date), status: { in: [...ACTIVE_BOOKING_STATUSES] } },
           select: { startTime: true, endTime: true },
         });
-        if (taken.some((b) => minutesOverlap({ start, end }, { start: toMinutes(b.startTime), end: toMinutes(b.endTime) }))) continue;
+        if (!override && taken.some((b) => minutesOverlap({ start, end }, { start: toMinutes(b.startTime), end: toMinutes(b.endTime) }))) continue;
         const created = await tx.booking.create({
           data: {
             customerId: customer.id,
@@ -326,6 +342,8 @@ export class BookingsService {
             stageId: (await tx.orderStage.findFirst({ where: { isStart: true }, select: { id: true } }))?.id ?? null, // dashboard start stage
             source: opts.source ?? 'WEBSITE',
             createdByUserId: opts.createdByUserId ?? null,
+            completionCode: newCompletionCode(),
+            availabilityOverridden: override,
             paidAmount: new Prisma.Decimal(0),
             paymentStatus: 'UNPAID', // P5: updated only by confirmed manual payments
             serviceNameAr: visitName(service, extras),
@@ -558,9 +576,12 @@ export class BookingsService {
         return u;
       })).id;
     }
-    const { customerId: _c, newCustomer: _n, staffId, source, confirm, servicePrice, ...booking } = dto;
+    const { customerId: _c, newCustomer: _n, staffId, source, confirm, servicePrice, overrideAvailability, ...booking } = dto;
+    if (overrideAvailability && !staffId) {
+      throw new AppException(ErrorCode.VALIDATION_FAILED, HttpStatus.BAD_REQUEST, { fields: [{ field: 'staffId', errors: ['requiredWithOverrideAvailability'] }] });
+    }
     if (dto.addressId && !this.account) throw new AppException(ErrorCode.ADDRESS_NOT_FOUND, HttpStatus.NOT_FOUND);
-    const created = await this.create({ id: customerId }, booking, now, { source, createdByUserId: actor.id, staffId, confirm, servicePrice });
+    const created = await this.create({ id: customerId }, booking, now, { source, createdByUserId: actor.id, staffId, confirm, servicePrice, overrideAvailability });
     return this.get(created.id);
   }
 
@@ -756,10 +777,14 @@ export class BookingsService {
    * Staff transitions (STAFF_TRANSITIONS) on the caller's own booking; COMPLETED / NO_SHOW only after its start time. The update is conditional on
    * the booking still being this staff member's CONFIRMED booking, so concurrent admin/staff changes conflict (409).
    */
-  async updateStatusAsStaff(actor: AuthUser, id: string, to: BookingStatus, now: Date = new Date()): Promise<StaffBookingDto> {
+  async updateStatusAsStaff(actor: AuthUser, id: string, to: BookingStatus, now: Date = new Date(), completionCode?: string): Promise<StaffBookingDto> {
     const staffId = await this.ownStaffId(actor.id);
     const row = await this.prisma.booking.findUnique({ where: { id } });
     if (!row || row.staffId !== staffId) throw notFound();
+    // The customer's code closes the visit (when the dashboard asks for it). Old bookings without a code are not blocked.
+    if (to === 'COMPLETED' && row.completionCode && this.bookingSettings && (await this.bookingSettings.get()).requireCompletionCode && completionCode !== row.completionCode) {
+      throw new AppException(ErrorCode.COMPLETION_CODE_INVALID, HttpStatus.CONFLICT);
+    }
     const problem = checkStaffTransition(row.status, to, row.startsAt, now);
     if (problem) throw new AppException(ErrorCode.BOOKING_INVALID_TRANSITION, HttpStatus.CONFLICT, { from: row.status, to, reason: problem });
     await this.prisma.$transaction(async (tx) => {
@@ -978,6 +1003,7 @@ const slotUnavailable = () => new AppException(ErrorCode.BOOKING_SLOT_UNAVAILABL
 function toCustomerDto(b: BookingRow): CustomerBookingDto {
   return {
     id: b.id,
+    completionCode: b.completionCode ?? null,
     packageId: b.packageId ?? null,
     status: b.status,
     date: fromDbDate(b.date),
@@ -1034,6 +1060,7 @@ function toAdminDto(b: BookingRow, customer: CustomerContactDto | null, staffNam
     cancelledByUserId: b.cancelledByUserId,
     cancellationReason: b.cancellationReason,
     stageId: b.stageId ?? null,
+    availabilityOverridden: b.availabilityOverridden ?? false,
     pricingBreakdown: b.pricingBreakdown,
     customer,
   };

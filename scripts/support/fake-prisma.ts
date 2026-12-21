@@ -228,7 +228,6 @@ export class FakePrisma {
   serviceBranchPrice = this.model('serviceBranchPrice', 'sbp');
   orderStage = this.model('orderStage', 'stg');
   paymentLink = this.model('paymentLink', 'pl');
-  payment = this.model('payment', 'pay');
   bookingStageChange = this.model('bookingStageChange', 'stc');
 
   /** Row lock used by the services: returns the row if it exists. */

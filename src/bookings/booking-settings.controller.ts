@@ -9,6 +9,7 @@ import { BookingSettingsService, type BookingSettingsDto, type StaffOptionDto } 
 
 export class UpdateBookingSettingsDto {
   @ApiPropertyOptional() @IsOptional() @IsBoolean() allowStaffChoice?: boolean;
+  @ApiPropertyOptional() @IsOptional() @IsBoolean() requireCompletionCode?: boolean;
 }
 
 export class StaffOptionsQueryDto extends AvailabilityQueryDto {
@@ -23,7 +24,7 @@ export class BookingSettingsController {
   /** Public: what the booking page may offer (e.g. choosing the specialist). */
   @Public()
   @Get()
-  @ApiOkResponse({ description: '{ allowStaffChoice }' })
+  @ApiOkResponse({ description: '{ allowStaffChoice, requireCompletionCode }' })
   get(): Promise<BookingSettingsDto> {
     return this.settings.get();
   }
