@@ -15,6 +15,7 @@ import {
   type CustomerStatusFilter,
 } from './customers.service.js';
 import { Permissions } from '../rbac/permissions.decorator.js';
+import { SEGMENTS, type Segment } from './customer-segments.js';
 
 export class CustomerListQueryDto {
   /** Searches name, email and phone (case-insensitive, partial match). */
@@ -23,6 +24,8 @@ export class CustomerListQueryDto {
   @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(CUSTOMERS_MAX_PAGE_SIZE) pageSize?: number;
   @ApiPropertyOptional({ enum: ['active', 'inactive', 'deleted'] })
   @IsOptional() @IsIn(['active', 'inactive', 'deleted']) status?: CustomerStatusFilter;
+  @ApiPropertyOptional({ enum: SEGMENTS })
+  @IsOptional() @IsIn([...SEGMENTS]) segment?: Segment;
 }
 
 export class UpdateCustomerDto {

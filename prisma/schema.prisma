@@ -1341,3 +1341,20 @@ model PaymentLink {
   @@index([status, createdAt])
   @@map("payment_links")
 }
+
+/// Dashboard: how customers are grouped into segments (one row, id "default").
+model CustomerSegmentSettings {
+  id              String   @id
+  /// No completed visit for this many days = at risk.
+  atRiskDays      Int      @default(90) @map("at_risk_days")
+  /// No completed visit for this many days = lost.
+  lostDays        Int      @default(180) @map("lost_days")
+  /// First completed visit within this many days = new.
+  newDays         Int      @default(30) @map("new_days")
+  /// The top this-percent of paying customers by total paid = VIP.
+  vipTopPercent   Int      @default(10) @map("vip_top_percent")
+  updatedByUserId String?  @map("updated_by_user_id")
+  updatedAt       DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@map("customer_segment_settings")
+}

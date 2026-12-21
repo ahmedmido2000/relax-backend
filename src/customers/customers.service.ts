@@ -9,6 +9,8 @@ import { AppException } from '../common/app.exception.js';
 import { ErrorCode } from '../common/error-codes.js';
 import { moneyToApi } from '../common/money.js';
 import { pointsBalance, walletBalance } from '../wallet/ledgers.js';
+import { CustomerInsightsService } from './customer-insights.service.js';
+import type { Segment } from './customer-segments.js';
 
 export const CUSTOMERS_DEFAULT_PAGE_SIZE = 20;
 export const CUSTOMERS_MAX_PAGE_SIZE = 100;
@@ -27,6 +29,8 @@ export interface CustomerDto {
   bookingsCount: number;
   /** Set when the customer deleted her account (personal data already cleared). */
   deletedAt: string | null;
+  /** Dashboard segment (VIP, NEW, ACTIVE, AT_RISK, LOST, NEVER); null for deleted accounts. */
+  segment?: Segment | null;
 }
 
 export interface CustomerNoteDto {
@@ -113,12 +117,14 @@ export class CustomersService {
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
     @Optional() private readonly account?: AccountService,
+    @Optional() private readonly insights?: CustomerInsightsService,
   ) {}
 
-  async list(query: { q?: string; page?: number; pageSize?: number; status?: CustomerStatusFilter }): Promise<CustomerPageDto> {
+  async list(query: { q?: string; page?: number; pageSize?: number; status?: CustomerStatusFilter; segment?: Segment }): Promise<CustomerPageDto> {
     const page = query.page ?? 1;
     const pageSize = query.pageSize ?? CUSTOMERS_DEFAULT_PAGE_SIZE;
-    const where = customerWhere(query.q, query.status);
+    const base = customerWhere(query.q, query.status);
+    const where = query.segment && this.insights ? { ...base, id: { in: await this.insights.idsIn(query.segment) } } : base;
     const [total, rows] = await this.prisma.$transaction([
       this.prisma.user.count({ where }),
       this.prisma.user.findMany({
@@ -129,7 +135,9 @@ export class CustomersService {
         take: pageSize,
       }),
     ]);
-    return { items: rows.map(toCustomerDto), total, page, pageSize };
+    if (!this.insights) return { items: rows.map(toCustomerDto), total, page, pageSize };
+    const segments = await this.insights.segmentsOf(rows.map((r) => r.id));
+    return { items: rows.map((r) => ({ ...toCustomerDto(r), segment: segments.get(r.id) ?? null })), total, page, pageSize };
   }
 
   private async findCustomer(id: string) {
