@@ -54,11 +54,15 @@ export class LoginCodeService {
     return createHmac('sha256', this.config.getOrThrow<string>('JWT_SECRET')).update(`login-code|${target}|${code}`).digest('hex');
   }
 
-  async request(channel: LoginChannel, value: string, locale: Locale = 'ar', now: Date = new Date()): Promise<void> {
+  /**
+   * Returns the code itself only in local development (dev outbox provider, which refuses to boot outside
+   * NODE_ENV=development), so testers can sign in without SMS; otherwise null.
+   */
+  async request(channel: LoginChannel, value: string, locale: Locale = 'ar', now: Date = new Date()): Promise<string | null> {
     const target = loginTarget(channel, value);
     // An address that belongs to a dashboard or staff account never gets a customer code (same answer as success).
     const owner = await this.prisma.user.findFirst({ where: channel === 'EMAIL' ? { email: target } : { phone: target }, select: { role: true, active: true } });
-    if (owner && (owner.role !== 'CLIENT' || !owner.active)) return;
+    if (owner && (owner.role !== 'CLIENT' || !owner.active)) return null;
     const recent = await this.prisma.loginCode.count({ where: { target, createdAt: { gt: new Date(now.getTime() - LOGIN_CODE_WINDOW_MS) } } });
     if (recent >= LOGIN_CODE_MAX_PER_WINDOW) throw new AppException(ErrorCode.RATE_LIMITED, HttpStatus.TOO_MANY_REQUESTS);
 
@@ -66,6 +70,7 @@ export class LoginCodeService {
     const expiresAt = new Date(now.getTime() + LOGIN_CODE_TTL_MS);
     await this.prisma.loginCode.create({ data: { channel, target, codeHash: this.hash(target, code), expiresAt } });
     await this.deliver(channel, target, code, expiresAt, locale);
+    return this.mail instanceof DevOutboxMailProvider ? code : null;
   }
 
   private async deliver(channel: LoginChannel, target: string, code: string, expiresAt: Date, locale: Locale): Promise<void> {

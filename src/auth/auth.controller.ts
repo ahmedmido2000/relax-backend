@@ -51,12 +51,12 @@ export class AuthController {
   @LoginRateLimit()
   @Post('code/request')
   @HttpCode(202)
-  @ApiAcceptedResponse({ schema: { example: { accepted: true } } })
+  @ApiAcceptedResponse({ schema: { example: { accepted: true }, description: 'devCode is present only in local development (dev outbox), never in production.' } })
   @ApiValidationError()
   @ApiRateLimitError()
-  async requestCode(@Body() dto: RequestLoginCodeDto, @Headers(LANG_HEADER) lang?: string): Promise<{ accepted: true }> {
-    await this.codes.request(dto.channel, dto.value, localeFromHeader(lang));
-    return { accepted: true };
+  async requestCode(@Body() dto: RequestLoginCodeDto, @Headers(LANG_HEADER) lang?: string): Promise<{ accepted: true; devCode?: string }> {
+    const devCode = await this.codes.request(dto.channel, dto.value, localeFromHeader(lang));
+    return devCode ? { accepted: true, devCode } : { accepted: true };
   }
 
   /** Checks the code and signs in (a first sign-in creates the customer account; `isNew` tells the site to ask for a name). */
