@@ -652,6 +652,8 @@ enum PaymentMethod {
   WALLET
   /// F6: paid with loyalty points at pointValueSar each (confirmed immediately).
   LOYALTY_POINTS
+  /// Payment link: paid online through the payment gateway (confirmed by the gateway, never by the client).
+  ONLINE
 }
 
 enum PaymentStatus {
@@ -1303,4 +1305,33 @@ model BookingStageChange {
 
   @@index([bookingId, createdAt])
   @@map("booking_stage_changes")
+}
+
+enum PaymentLinkStatus {
+  PENDING
+  PAID
+  CANCELLED
+}
+
+/// A link the team sends so the customer pays a booking online (gateway: PAYMENT_GATEWAY). The amount is fixed by the
+/// server when the link is made (the booking's outstanding amount, or less). Expiry is computed from expiresAt.
+model PaymentLink {
+  id              String            @id @default(cuid())
+  /// Public, unguessable part of the URL (/pay/<token>).
+  token           String            @unique
+  bookingId       String            @map("booking_id")
+  amount          Decimal           @db.Decimal(12, 2)
+  status          PaymentLinkStatus @default(PENDING)
+  expiresAt       DateTime          @map("expires_at") @db.Timestamptz(3)
+  /// The latest gateway charge started from this link, and the one that paid it.
+  lastChargeId    String?           @map("last_charge_id")
+  paidChargeId    String?           @unique @map("paid_charge_id")
+  paymentId       String?           @map("payment_id")
+  paidAt          DateTime?         @map("paid_at") @db.Timestamptz(3)
+  createdByUserId String            @map("created_by_user_id")
+  createdAt       DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([bookingId, status])
+  @@index([status, createdAt])
+  @@map("payment_links")
 }

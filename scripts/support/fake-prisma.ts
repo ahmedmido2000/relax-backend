@@ -24,7 +24,7 @@ function cmp(a: any, b: any): number {
 export class FakePrisma {
   tables: Tables = {
     user: [], staff: [], staffService: [], staffWeeklyShift: [], staffScheduleException: [], staffTimeOff: [],
-    holiday: [], notification: [], auditLog: [], branch: [], service: [], booking: [], coupon: [], couponRedemption: [], automaticDiscount: [], loyaltyTransaction: [], loyaltySettings: [], walletTransaction: [], commission: [], blockedPeriod: [], serviceBranchPrice: [], orderStage: [], bookingStageChange: [],
+    holiday: [], notification: [], auditLog: [], branch: [], service: [], booking: [], coupon: [], couponRedemption: [], automaticDiscount: [], loyaltyTransaction: [], loyaltySettings: [], walletTransaction: [], commission: [], blockedPeriod: [], serviceBranchPrice: [], orderStage: [], bookingStageChange: [], paymentLink: [], payment: [],
   };
 
   /** Relation resolvers used by where-filters and includes. */
@@ -227,6 +227,8 @@ export class FakePrisma {
   blockedPeriod = this.model('blockedPeriod', 'blk');
   serviceBranchPrice = this.model('serviceBranchPrice', 'sbp');
   orderStage = this.model('orderStage', 'stg');
+  paymentLink = this.model('paymentLink', 'pl');
+  payment = this.model('payment', 'pay');
   bookingStageChange = this.model('bookingStageChange', 'stc');
 
   /** Row lock used by the services: returns the row if it exists. */
@@ -236,6 +238,8 @@ export class FakePrisma {
     if (/FROM users WHERE id = \?/.test(sql)) return this.tables.user!.some((u) => u.id === values[0]) ? [{ id: values[0] }] : [];
     if (/FROM branches WHERE id = \?/.test(sql)) return (this.tables.branch ?? []).filter((b) => b.id === values[0]).map((b) => ({ max_daily_bookings: (b.maxDailyBookings as number | null | undefined) ?? null }));
     if (/FROM coupons WHERE code = \?/.test(sql)) return this.tables.coupon!.filter((c) => c.code === values[0]).map((c) => ({ id: c.id }));
+    if (/FROM bookings WHERE id = \?/.test(sql)) return this.tables.booking!.filter((b) => b.id === values[0]).map((b) => ({ id: b.id }));
+    if (/FROM payment_links WHERE id = \?/.test(sql)) return (this.tables.paymentLink ?? []).filter((l) => l.id === values[0]).map((l) => ({ id: l.id }));
     throw new Error(`unexpected $queryRaw: ${sql}`);
   }
   async $executeRaw() {
@@ -280,6 +284,7 @@ function defaults(table: string): Row {
     case 'auditLog': return { before: null, after: null };
     case 'commission': return { status: 'EARNED', earnedAt: new Date(), paidAt: null, paidByUserId: null };
     case 'blockedPeriod': return { cancelledAt: null, reason: null };
+    case 'paymentLink': return { status: 'PENDING', lastChargeId: null, paidChargeId: null, paymentId: null, paidAt: null };
     default: return {};
   }
 }
@@ -287,11 +292,11 @@ function defaults(table: string): Row {
 function snapshotTables(t: Tables): Tables {
   const plain: Tables = {};
   for (const [k, rows] of Object.entries(t)) {
-    plain[k] = rows.map((r) => (r.commissionRate instanceof Prisma.Decimal ? { ...r, commissionRate: r.commissionRate.toString() } : { ...r }));
+    // Row copies (Decimal values are immutable, so sharing them is safe); nested plain objects are cloned.
+    plain[k] = rows.map((r) => Object.fromEntries(Object.entries(r).map(([f, v]) => [f, v instanceof Prisma.Decimal || v instanceof Date || v === null || typeof v !== 'object' ? v : structuredClone(v)])));
   }
-  return structuredClone(plain);
+  return plain;
 }
 function restoreTables(t: Tables): Tables {
-  for (const s of t.staff ?? []) s.commissionRate = new Prisma.Decimal(s.commissionRate);
   return t;
 }

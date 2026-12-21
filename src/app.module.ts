@@ -18,6 +18,7 @@ import { PackagesModule } from './packages/packages.module.js';
 import { AuditModule } from './audit/audit.module.js';
 import { HolidaysModule } from './holidays/holidays.module.js';
 import { OrderStagesModule } from './order-stages/order-stages.module.js';
+import { PaymentLinksModule } from './payment-links/payment-links.module.js';
 import { NotificationsModule } from './notifications/notifications.module.js';
 import { StaffModule } from './staff/staff.module.js';
 import { AvailabilityModule } from './availability/availability.module.js';
@@ -65,6 +66,7 @@ import { JobsModule } from './jobs/jobs.module.js';
     StaffModule,
     HolidaysModule,
     OrderStagesModule,
+    PaymentLinksModule,
     AvailabilityModule,
     BookingsModule,
     PaymentsModule,

@@ -1,0 +1,39 @@
+import { Logger, Module } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { isDevelopmentEnv } from '../mail/dev-outbox.provider.js';
+import { CustomerNotificationsModule } from '../notifications/customer-notifications.module.js';
+import { DevGateway, PAYMENT_GATEWAY, TapGateway, type PaymentGateway } from './payment-gateway.js';
+import { DevGatewayController, PaymentLinksController, PaymentWebhooksController, PublicPayController } from './payment-links.controller.js';
+import { PaymentLinksService } from './payment-links.service.js';
+
+/**
+ * PAYMENT_GATEWAY:
+ * - tap  + TAP_SECRET_KEY (sk_test_... or sk_live_...) -> Tap Payments.
+ * - dev  -> in-memory test gateway, ONLY with NODE_ENV=development (boot fails otherwise).
+ * - unset -> no gateway: making or paying a link answers PAYMENT_GATEWAY_NOT_CONFIGURED.
+ */
+export function createPaymentGateway(config: ConfigService): PaymentGateway | null {
+  const choice = (config.get<string>('PAYMENT_GATEWAY') ?? '').trim().toLowerCase();
+  const logger = new Logger('PaymentGateway');
+  if (choice === 'tap') {
+    const key = config.get<string>('TAP_SECRET_KEY')?.trim();
+    if (!key || !/^sk_(test|live)_/.test(key)) {
+      logger.error('PAYMENT_GATEWAY=tap but TAP_SECRET_KEY is missing or invalid; payment links are disabled.');
+      return null;
+    }
+    return new TapGateway(key);
+  }
+  if (choice === 'dev') {
+    if (!isDevelopmentEnv(config.get<string>('NODE_ENV'))) throw new Error('PAYMENT_GATEWAY=dev is only allowed when NODE_ENV=development.');
+    return new DevGateway();
+  }
+  if (choice) logger.error('PAYMENT_GATEWAY has an unsupported value; payment links are disabled.');
+  return null;
+}
+
+@Module({
+  imports: [CustomerNotificationsModule],
+  controllers: [PaymentLinksController, PublicPayController, PaymentWebhooksController, DevGatewayController],
+  providers: [PaymentLinksService, { provide: PAYMENT_GATEWAY, inject: [ConfigService], useFactory: createPaymentGateway }],
+})
+export class PaymentLinksModule {}

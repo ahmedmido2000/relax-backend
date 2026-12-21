@@ -245,7 +245,7 @@ await check('a/j. every ADMIN route has @Permissions, and a legacy admin (no ass
       assert.equal(await w.guard.canActivate(ctx(cls, m, admin('adm-root'))), true, `${name}.${m}`);
     }
   }
-  assert.equal(adminRoutes, 118, '7 order-stage routes (list, create, reorder, update, delete, booking stage, stage history) + 1 record-payment route + 4 WhatsApp routes + 1 booking-settings route + 1 service branch-price route + 2 notification-template routes + 3 team-member routes (create, activate, reset password) + 70 annotated F1–F7/W2 routes + 6 role routes + GET /users + 3 blocked-period routes + 8 site routes (contact reply added) + 11 dashboard routes (bookings 2, customers 5, reviews 1, content 1, reports 2)');
+  assert.equal(adminRoutes, 122, '4 payment-link routes (list, counts, create, cancel) + 7 order-stage routes (list, create, reorder, update, delete, booking stage, stage history) + 1 record-payment route + 4 WhatsApp routes + 1 booking-settings route + 1 service branch-price route + 2 notification-template routes + 3 team-member routes (create, activate, reset password) + 70 annotated F1–F7/W2 routes + 6 role routes + GET /users + 3 blocked-period routes + 8 site routes (contact reply added) + 11 dashboard routes (bookings 2, customers 5, reviews 1, content 1, reports 2)');
 });
 
 await check('b. ACCOUNTANT: payments confirm/reject and commission payouts allowed; staff:update, roles and reviews denied', async () => {
