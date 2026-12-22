@@ -57,6 +57,11 @@ export class OrdersController {
   @Get()
   list(@Query() q: OrderQueryDto): Promise<OrderDto[]> { return this.orders.list(q); }
 
+  /** Orders per status, for the dashboard tabs. */
+  @Permissions('bookings:read')
+  @Get('counts')
+  counts() { return this.orders.counts(); }
+
   @Permissions('bookings:read')
   @Get(':id')
   get(@Param('id') id: string): Promise<OrderDto> { return this.orders.get(id); }

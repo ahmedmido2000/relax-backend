@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { Prisma } from '../src/generated/prisma/client.js';
 import { cleanFileName, decodeUploadName, sniffDocument } from '../src/orders/order-log.service.js';
-import { allocateOldestFirst, orderTotal, splitPoints, spreadDiscount } from '../src/orders/orders.service.js';
+import { allocateOldestFirst, orderStatusOf, orderTotal, splitPoints, spreadDiscount } from '../src/orders/orders.service.js';
 
 const D = (v: number | string) => new Prisma.Decimal(v);
 const plain = (r: { id: string; amount: Prisma.Decimal }[]) => r.map((x) => [x.id, x.amount.toFixed(2)]);
@@ -46,5 +46,12 @@ check('documents: type by content, display name cleaned', () => {
   assert.equal(cleanFileName(undefined, 'png'), 'document.png');
   assert.equal(decodeUploadName(Buffer.from('إيصال.pdf', 'utf8').toString('latin1')), 'إيصال.pdf');
   assert.equal(decodeUploadName('receipt.pdf'), 'receipt.pdf');
+});
+check('order status from its visits', () => {
+  const v = (status: string, total: number, paid: number) => ({ status, totalPayable: D(total), paidAmount: D(paid) });
+  assert.equal(orderStatusOf([v('PENDING', 100, 0)]).status, 'UNPAID');
+  assert.equal(orderStatusOf([v('PENDING', 100, 40)]).status, 'PARTIALLY_PAID');
+  assert.equal(orderStatusOf([v('CONFIRMED', 100, 100), v('CANCELLED', 50, 0)]).status, 'PAID');
+  assert.equal(orderStatusOf([v('CANCELLED', 100, 0), v('NO_SHOW', 50, 0)]).status, 'CANCELLED');
 });
 console.log(`orders: ${passed} checks passed`);

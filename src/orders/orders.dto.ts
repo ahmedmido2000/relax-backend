@@ -57,6 +57,8 @@ export class OrderDiscountDto {
 export class OrderQueryDto {
   @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(100) customerId?: string;
   @ApiPropertyOptional() @IsOptional() @Type(() => Number) @IsNumber() @Min(1) number?: number;
+  @ApiPropertyOptional({ enum: ['UNPAID', 'PARTIALLY_PAID', 'PAID', 'CANCELLED'] }) @IsOptional() @IsIn(['UNPAID', 'PARTIALLY_PAID', 'PAID', 'CANCELLED'])
+  status?: 'UNPAID' | 'PARTIALLY_PAID' | 'PAID' | 'CANCELLED';
 }
 
 export interface OrderBookingDto {

@@ -125,11 +125,25 @@ export class OrdersService {
   // ───────────── Read ─────────────
 
   async list(q: OrderQueryDto): Promise<OrderDto[]> {
-    const rows = await this.prisma.order.findMany({
-      where: { ...(q.customerId ? { customerId: q.customerId } : {}), ...(q.number ? { number: q.number - ORDER_NUMBER_OFFSET } : {}) },
-      orderBy: { createdAt: 'desc' }, take: 100, include: orderInclude,
-    });
+    const where: Prisma.OrderWhereInput = { ...(q.customerId ? { customerId: q.customerId } : {}), ...(q.number ? { number: q.number - ORDER_NUMBER_OFFSET } : {}) };
+    if (q.status) {
+      const ids = [...(await this.statuses(where))].filter(([, st]) => st === q.status).map(([id]) => id);
+      where.id = { in: ids };
+    }
+    const rows = await this.prisma.order.findMany({ where, orderBy: { createdAt: 'desc' }, take: 100, include: orderInclude });
     return this.toDtos(rows);
+  }
+
+  /** Dashboard tabs: how many orders are in each status (status comes from the visits, so it is computed). */
+  async counts(): Promise<Record<OrderDto['status'] | 'ALL', number>> {
+    const out = { ALL: 0, UNPAID: 0, PARTIALLY_PAID: 0, PAID: 0, CANCELLED: 0 };
+    for (const st of (await this.statuses({})).values()) { out.ALL++; out[st]++; }
+    return out;
+  }
+
+  private async statuses(where: Prisma.OrderWhereInput): Promise<Map<string, OrderDto['status']>> {
+    const rows = await this.prisma.order.findMany({ where, select: { id: true, bookings: { select: { status: true, totalPayable: true, paidAmount: true } } } });
+    return new Map(rows.map((o) => [o.id, orderStatusOf(o.bookings).status]));
   }
 
   async get(id: string): Promise<OrderDto> {
@@ -348,13 +362,8 @@ export class OrdersService {
     return rows.map((o) => {
       const own = new Set(o.bookings.map((b) => b.id));
       const total = orderTotal(o.bookings);
-      const paid = o.bookings.reduce((s, b) => s.add(b.paidAmount), ZERO);
-      const outstanding = o.bookings
-        .filter((b) => PAYABLE_BOOKING_STATUSES.includes(b.status))
-        .reduce((s, b) => s.add(Prisma.Decimal.max(b.totalPayable.sub(b.paidAmount), 0)), ZERO);
+      const { paid, outstanding, status } = orderStatusOf(o.bookings);
       const credited = o.creditNotes.reduce((s, c) => s.add(c.amount), ZERO);
-      const allCancelled = o.bookings.length > 0 && o.bookings.every((b) => b.status === 'CANCELLED' || b.status === 'NO_SHOW');
-      const status: OrderDto['status'] = allCancelled ? 'CANCELLED' : outstanding.lte(0) && total.gt(0) ? 'PAID' : paid.gt(0) ? 'PARTIALLY_PAID' : 'UNPAID';
       const u = userById.get(o.customerId);
       return {
         id: o.id,
@@ -420,6 +429,18 @@ export function spreadDiscount(open: { id: string; open: Prisma.Decimal }[], amo
     left = left.sub(share);
   });
   return out;
+}
+
+/** Paid, outstanding and status of an order from its visits (the one rule the list, tabs and details all use). */
+export function orderStatusOf(bookings: { status: string; totalPayable: Prisma.Decimal; paidAmount: Prisma.Decimal }[]) {
+  const total = orderTotal(bookings);
+  const paid = bookings.reduce((s, b) => s.add(b.paidAmount), ZERO);
+  const outstanding = bookings
+    .filter((b) => PAYABLE_BOOKING_STATUSES.includes(b.status as (typeof PAYABLE_BOOKING_STATUSES)[number]))
+    .reduce((s, b) => s.add(Prisma.Decimal.max(b.totalPayable.sub(b.paidAmount), 0)), ZERO);
+  const allCancelled = bookings.length > 0 && bookings.every((b) => b.status === 'CANCELLED' || b.status === 'NO_SHOW');
+  const status: 'UNPAID' | 'PARTIALLY_PAID' | 'PAID' | 'CANCELLED' = allCancelled ? 'CANCELLED' : outstanding.lte(0) && total.gt(0) ? 'PAID' : paid.gt(0) ? 'PARTIALLY_PAID' : 'UNPAID';
+  return { total, paid, outstanding, status };
 }
 
 /** Order total: every booking that still counts (cancelled / no-show visits are not charged here). */
