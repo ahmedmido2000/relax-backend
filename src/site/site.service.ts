@@ -141,7 +141,7 @@ export class SiteService {
       if (existing.customerId) {
         await tx.notification.create({ data: {
           userId: existing.customerId, type: 'CUSTOMER_CONTACT_REPLY',
-          titleAr: existing.kind === 'COMPLAINT' ? 'رد على شكواكِ' : 'رد على رسالتكِ',
+          titleAr: existing.kind === 'COMPLAINT' ? 'رد على شكواك' : 'رد على رسالتك',
           bodyAr: text.length > 180 ? `${text.slice(0, 180)}…` : text,
           data: { messageId: id },
         } });
@@ -152,7 +152,7 @@ export class SiteService {
       try {
         await this.mail.sendNotification({
           kind: 'CONTACT_REPLY', to: existing.email, recipientName: existing.name,
-          subject: existing.kind === 'COMPLAINT' ? 'رد ليتس ريلاكس على شكواكِ' : 'رد ليتس ريلاكس على رسالتكِ',
+          subject: existing.kind === 'COMPLAINT' ? 'رد ليتس ريلاكس على شكواك' : 'رد ليتس ريلاكس على رسالتك',
           lines: [`أهلاً ${existing.name}،`, text, existing.subject ? `بخصوص: ${existing.subject}` : ''].filter(Boolean),
         });
       } catch (err) {

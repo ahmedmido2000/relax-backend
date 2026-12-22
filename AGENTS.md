@@ -86,6 +86,6 @@ npm run db:stop             # stop PostgreSQL from another terminal
 - Hash passwords with argon2. Never log passwords or tokens.
 - Availability and booking creation must check conflicts **inside a DB transaction** (row lock or exclusion constraint) to prevent double booking.
 - Keep Arabic intact: the database is UTF-8 and the smoke test checks the Arabic round trip.
-- Arabic texts sent to users (notifications, emails, SMS, seed content) are Modern Standard Arabic, never Egyptian dialect.
+- Arabic texts sent to users (notifications, emails, SMS, seed content) are Modern Standard Arabic, never Egyptian dialect, and address the reader in the masculine form (لديك، اختر), never the feminine.
 - One vertical slice at a time: schema → migration → seed → DTOs → service → controller + guard → Swagger → frontend switch behind `VITE_USE_REAL_API` → verify → commit → update PROGRESS.md.
 - Run the cheapest check that proves the slice: `npm run typecheck` + `npm run test:smoke`.

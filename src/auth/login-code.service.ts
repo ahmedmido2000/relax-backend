@@ -91,7 +91,7 @@ export class LoginCodeService {
         subject: en ? `Your sign-in code: ${code} - Let's Relax` : `رمز الدخول: ${code} - ليتس ريلاكس`,
         lines: en
           ? [`Your Let's Relax sign-in code is ${code}.`, 'It is valid for 5 minutes. If you did not ask for it, ignore this email.']
-          : [`رمز الدخول إلى ليتس ريلاكس هو ${code}.`, 'صالح لمدة 5 دقائق. إن لم تطلبي هذا الرمز فتجاهلي الرسالة.'],
+          : [`رمز الدخول إلى ليتس ريلاكس هو ${code}.`, 'صالح لمدة 5 دقائق. إن لم تطلب هذا الرمز فتجاهل الرسالة.'],
         locale,
       });
     } catch {

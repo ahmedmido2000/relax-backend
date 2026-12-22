@@ -261,7 +261,7 @@ export class StaffService {
         await this.notifications.notify(tx, row.userId, {
           type: 'STAFF_BRANCH_CHANGED',
           titleAr: 'تغيير الفرع',
-          bodyAr: row.branch ? `تم نقلك إلى فرع ${row.branch.nameAr}.` : 'تم إلغاء إسناد الفرع لكِ مؤقتاً.',
+          bodyAr: row.branch ? `تم نقلك إلى فرع ${row.branch.nameAr}.` : 'تم إلغاء إسناد الفرع لك مؤقتاً.',
           data: { staffId: id, fromBranchId: existing.branchId, toBranchId: row.branchId },
         });
       }
@@ -365,7 +365,7 @@ export class StaffService {
       await this.notifications.notify(tx, r.userId, {
         type: 'STAFF_SERVICES_CHANGED',
         titleAr: 'تحديث الخدمات المسندة',
-        bodyAr: 'قامت الإدارة بتحديث قائمة الخدمات التي تقدمينها.',
+        bodyAr: 'قامت الإدارة بتحديث قائمة الخدمات التي تقدمها.',
         data: { staffId: id, added, removed },
       });
       return r;
@@ -396,7 +396,7 @@ export class StaffService {
       });
       await this.notifications.notify(tx, user.id, {
         type: 'STAFF_ACCOUNT_CREATED',
-        titleAr: 'مرحباً بكِ في ليتس ريلاكس',
+        titleAr: 'مرحباً بك في ليتس ريلاكس',
         bodyAr: 'تم إنشاء حسابك. يرجى تغيير كلمة المرور المؤقتة عند أول دخول.',
         data: { staffId: id },
       });

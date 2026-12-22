@@ -870,7 +870,7 @@ export class BookingsService {
       await tx.notification.create({ data: {
         userId: row.customerId, type: 'CUSTOMER_BOOKING_REASSIGNING',
         titleAr: 'بنرتّب أخصائية لحجزك',
-        bodyAr: `حجز ${row.serviceNameAr} يوم ${fromDbDate(row.date)} الساعة ${row.startTime} لا يزال قائماً، ونرتّب له أخصائية. سنبلغكِ فور تأكيده.`,
+        bodyAr: `حجز ${row.serviceNameAr} يوم ${fromDbDate(row.date)} الساعة ${row.startTime} لا يزال قائماً، ونرتّب له أخصائية. سنبلغك فور تأكيده.`,
         data: { bookingId: id },
       } });
     });
@@ -972,7 +972,7 @@ type StaffNoticeKind = 'ASSIGNED' | 'CONFIRMED' | 'RESCHEDULED' | 'REMOVED' | 'C
 /** Specialist portal notice (Arabic + English); type STAFF_BOOKING_<kind>, data.bookingId. */
 function staffNotice(kind: StaffNoticeKind, bookingId: string, service: string, date: string, time: string) {
   const copy: Record<StaffNoticeKind, [string, string, string, string]> = {
-    ASSIGNED: ['حجز جديد في جدولك', `لديكِ جلسة ${service} يوم ${date} الساعة ${time}.`, 'New booking in your schedule', `You have a ${service} session on ${date} at ${time}.`],
+    ASSIGNED: ['حجز جديد في جدولك', `لديك جلسة ${service} يوم ${date} الساعة ${time}.`, 'New booking in your schedule', `You have a ${service} session on ${date} at ${time}.`],
     CONFIRMED: ['تم تأكيد حجز', `تأكدت جلسة ${service} يوم ${date} الساعة ${time}.`, 'Booking confirmed', `Your ${service} session on ${date} at ${time} is confirmed.`],
     RESCHEDULED: ['تغيّر موعد حجز', `أصبح موعد جلسة ${service} يوم ${date} الساعة ${time}.`, 'Booking time changed', `Your ${service} session is now on ${date} at ${time}.`],
     REMOVED: ['حجز نُقل إلى أخصائية أخرى', `جلسة ${service} يوم ${date} الساعة ${time} ما بقتش في جدولك.`, 'Booking moved to another specialist', `The ${service} session on ${date} at ${time} is no longer in your schedule.`],

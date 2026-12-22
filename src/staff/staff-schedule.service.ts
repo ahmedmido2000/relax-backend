@@ -289,7 +289,7 @@ export class StaffScheduleService {
         titleAr: dto.kind === 'LEAVE' ? 'إجازة جديدة' : 'وقت محجوب جديد',
         bodyAr:
           dto.kind === 'LEAVE'
-            ? `تم تسجيل إجازة لكِ من ${dto.startDate} إلى ${dto.endDate}.`
+            ? `تم تسجيل إجازة لك من ${dto.startDate} إلى ${dto.endDate}.`
             : `تم حجب وقت من جدولك: ${dto.startDate}${range.startTime ? ` ${range.startTime}–${range.endTime}` : ''}${dto.endDate !== dto.startDate ? ` إلى ${dto.endDate}` : ''}.`,
         data: { staffId, timeOffId: row.id },
       });

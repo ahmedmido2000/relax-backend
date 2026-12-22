@@ -91,7 +91,7 @@ export class NotificationsService implements OnModuleDestroy {
       const title = en ? n.titleEn! : n.titleAr;
       const body = en ? n.bodyEn! : n.bodyAr;
       const lines = [body];
-      if (portal) lines.push(en ? `Open your portal: ${portal(true)}` : `افتحي بوابة الأخصائيات: ${portal(false)}`);
+      if (portal) lines.push(en ? `Open your portal: ${portal(true)}` : `افتح بوابة الأخصائيات: ${portal(false)}`);
       try {
         await send({ kind: n.type, to: n.user.email, recipientName: n.user.name, subject: `${title} - ${en ? "Let's Relax" : 'ليتس ريلاكس'}`, lines, locale: en ? 'en' : 'ar' });
         sent++;

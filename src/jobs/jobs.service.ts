@@ -149,7 +149,7 @@ export class JobsService {
           await this.notifications.notify(tx, b.staff.userId, {
             type: 'STAFF_BOOKING_REMINDER',
             titleAr: 'تذكير بجلسة قادمة',
-            bodyAr: `لديكِ جلسة ${b.serviceNameAr} يوم ${event.date} الساعة ${b.startTime}.`,
+            bodyAr: `لديك جلسة ${b.serviceNameAr} يوم ${event.date} الساعة ${b.startTime}.`,
             data: { bookingId: b.id },
           });
         }

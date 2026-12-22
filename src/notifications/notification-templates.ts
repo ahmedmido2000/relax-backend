@@ -94,7 +94,7 @@ export const DEFAULT_TEMPLATES: Record<TemplateKey, TemplateText> = {
   },
   BOOKING_REMINDER: {
     titleAr: 'تذكير بموعدك',
-    bodyAr: `نذكّرك بموعدك: ${WHEN_AR}. ستصلكِ الأخصائية في الموعد.`,
+    bodyAr: `نذكّرك بموعدك: ${WHEN_AR}. ستصلك الأخصائية في الموعد.`,
     titleEn: 'Appointment reminder',
     bodyEn: `A reminder of your appointment: ${WHEN_EN}. Your specialist will arrive on time.`,
   },
@@ -105,7 +105,7 @@ export const DEFAULT_TEMPLATES: Record<TemplateKey, TemplateText> = {
     bodyEn: `Your booking was cancelled because it wasn't confirmed in time: ${WHEN_EN}.{fee_note} You can book a new time whenever you like.`,
   },
   BOOKING_ON_THE_WAY: {
-    titleAr: 'الأخصائية في الطريق إليكِ',
+    titleAr: 'الأخصائية في الطريق إليك',
     bodyAr: `الأخصائية في طريقها لموعدك: ${WHEN_AR}.`,
     titleEn: 'Your specialist is on the way',
     bodyEn: `Your specialist is on her way to your appointment: ${WHEN_EN}.`,
