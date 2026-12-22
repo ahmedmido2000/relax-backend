@@ -94,7 +94,7 @@ export const DEFAULT_TEMPLATES: Record<TemplateKey, TemplateText> = {
   },
   BOOKING_REMINDER: {
     titleAr: 'تذكير بموعدك',
-    bodyAr: `نذكّرك بموعدك: ${WHEN_AR}. الأخصائية هتوصلك في الميعاد.`,
+    bodyAr: `نذكّرك بموعدك: ${WHEN_AR}. ستصلكِ الأخصائية في الموعد.`,
     titleEn: 'Appointment reminder',
     bodyEn: `A reminder of your appointment: ${WHEN_EN}. Your specialist will arrive on time.`,
   },

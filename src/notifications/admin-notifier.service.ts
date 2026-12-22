@@ -67,7 +67,7 @@ export class AdminNotifier {
     await this.notifications.notifyMany(tx, admins.map((u) => u.id), {
       type: 'ADMIN_BOOKING_STAFF_DECLINED',
       titleAr: 'أخصائية اعتذرت عن حجز',
-      bodyAr: `${a.staffNameAr} اعتذرت عن ${a.serviceNameAr} يوم ${a.date} الساعة ${a.startTime}${a.reason ? ` (السبب: ${a.reason})` : ''}. الحجز رجع بانتظار التأكيد، اختر أخصائية تانية.`,
+      bodyAr: `${a.staffNameAr} اعتذرت عن ${a.serviceNameAr} يوم ${a.date} الساعة ${a.startTime}${a.reason ? ` (السبب: ${a.reason})` : ''}. عاد الحجز إلى حالة بانتظار التأكيد، اختر أخصائية أخرى.`,
       data: { bookingId: a.bookingId },
     });
   }

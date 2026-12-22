@@ -149,7 +149,7 @@ export class JobsService {
           await this.notifications.notify(tx, b.staff.userId, {
             type: 'STAFF_BOOKING_REMINDER',
             titleAr: 'تذكير بجلسة قادمة',
-            bodyAr: `عندك جلسة ${b.serviceNameAr} يوم ${event.date} الساعة ${b.startTime}.`,
+            bodyAr: `لديكِ جلسة ${b.serviceNameAr} يوم ${event.date} الساعة ${b.startTime}.`,
             data: { bookingId: b.id },
           });
         }
@@ -227,7 +227,7 @@ export class JobsService {
         await this.notifications.notifyMany(tx, admins.map((a) => a.id), {
           type: 'BOOKING_STILL_PENDING',
           titleAr: 'حجز لم يُؤكَّد بعد',
-          bodyAr: `حجز ${b.serviceNameAr} يوم ${fromDbDate(b.date)} الساعة ${b.startTime} لسه في انتظار التأكيد والموعد قرّب.`,
+          bodyAr: `حجز ${b.serviceNameAr} يوم ${fromDbDate(b.date)} الساعة ${b.startTime} لا يزال بانتظار التأكيد والموعد اقترب.`,
           data: { bookingId: b.id },
         });
         return true;
