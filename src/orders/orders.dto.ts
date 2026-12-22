@@ -1,6 +1,6 @@
 import { ApiProperty, ApiPropertyOptional, OmitType } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
-import { ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsEnum, IsIn, IsNumber, IsOptional, IsString, MaxLength, Min, MinLength, ValidateNested } from 'class-validator';
+import { ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsEnum, IsIn, IsInt, IsNumber, Max, IsOptional, IsString, MaxLength, Min, MinLength, ValidateNested } from 'class-validator';
 import { Trim } from '../common/validation.js';
 import { BookingSource } from '../generated/prisma/enums.js';
 import { AdminCreateBookingDto, CreateBookingDto, NewBookingCustomerDto } from '../bookings/dto/booking.dto.js';
@@ -42,6 +42,10 @@ export class PayOrderDto {
 export class CreditNoteInputDto {
   @ApiProperty() @IsNumber({ maxDecimalPlaces: 2, allowNaN: false, allowInfinity: false }) @Min(0.01) amount!: number;
   @ApiProperty() @Trim() @IsString() @MinLength(3) @MaxLength(300) reason!: string;
+}
+
+export class OrderPointsDto {
+  @ApiProperty({ description: 'Whole loyalty points of the order customer' }) @IsInt() @Min(1) @Max(10_000_000) points!: number;
 }
 
 export class OrderDiscountDto {

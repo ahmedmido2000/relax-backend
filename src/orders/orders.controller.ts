@@ -5,7 +5,7 @@ import { BookingsModule } from '../bookings/bookings.module.js';
 import { ApiAuthErrors } from '../common/swagger.js';
 import { PaymentsModule } from '../payments/payments.module.js';
 import { Permissions } from '../rbac/permissions.decorator.js';
-import { AddOrderItemDto, AdminCheckoutOrderDto, CheckoutOrderDto, CreditNoteInputDto, OrderDiscountDto, OrderQueryDto, PayOrderDto, type OrderDto } from './orders.dto.js';
+import { AddOrderItemDto, AdminCheckoutOrderDto, CheckoutOrderDto, CreditNoteInputDto, OrderDiscountDto, OrderPointsDto, OrderQueryDto, PayOrderDto, type OrderDto } from './orders.dto.js';
 import { OrdersService } from './orders.service.js';
 
 /** Stage 8: one order, several bookings (dashboard). */
@@ -33,6 +33,11 @@ export class OrdersController {
   @Permissions('bookings:create')
   @Post(':id/items')
   addItem(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: AddOrderItemDto): Promise<OrderDto> { return this.orders.addItem(user, id, dto); }
+
+  /** Pays the order with the customer's loyalty points (oldest visit first). */
+  @Permissions('payments:confirm')
+  @Post(':id/points')
+  payWithPoints(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: OrderPointsDto): Promise<OrderDto> { return this.orders.payWithPoints(user, id, dto); }
 
   /** Manual discount before the invoice, split across the unpaid visits. */
   @Permissions('payments:confirm')

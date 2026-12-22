@@ -1367,7 +1367,10 @@ model PaymentLink {
   id              String            @id @default(cuid())
   /// Public, unguessable part of the URL (/pay/<token>).
   token           String            @unique
+  /// For an order link: the order's first open visit when the link was made (the payment is split across the order).
   bookingId       String            @map("booking_id")
+  /// Set = the link pays the whole order: split oldest visit first when paid.
+  orderId         String?           @map("order_id")
   amount          Decimal           @db.Decimal(12, 2)
   status          PaymentLinkStatus @default(PENDING)
   expiresAt       DateTime          @map("expires_at") @db.Timestamptz(3)
@@ -1380,6 +1383,7 @@ model PaymentLink {
   createdAt       DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
 
   @@index([bookingId, status])
+  @@index([orderId, status])
   @@index([status, createdAt])
   @@map("payment_links")
 }

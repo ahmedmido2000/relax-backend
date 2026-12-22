@@ -7,13 +7,16 @@ import { ErrorCode } from '../common/error-codes.js';
 import { moneyFromApi, moneyToApi } from '../common/money.js';
 import { Prisma } from '../generated/prisma/client.js';
 import type { CustomerEvent } from '../notifications/customer-notifier.service.js';
-import { outstandingAmount, PAYABLE_BOOKING_STATUSES, sumAmounts } from '../payments/payment-rules.js';
+import { bookingPaymentStatus, outstandingAmount, PAYABLE_BOOKING_STATUSES, sumAmounts } from '../payments/payment-rules.js';
+import { creditLoyaltyIfEarned, DEFAULT_MIN_REDEEM_POINTS, DEFAULT_POINT_VALUE_SAR, LOYALTY_SETTINGS_ID } from '../loyalty/loyalty-earning.js';
+import { earnCommissionIfEligible } from '../commissions/commission-earning.js';
+import { lockCustomer, pointsBalance, pointsToSar } from '../wallet/ledgers.js';
 import { PaymentsService } from '../payments/payments.service.js';
 import { MAX_ORDER_AMOUNT_SAR, validateMoney } from '../pricing/pricing-engine.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { fromDbDate } from '../staff/staff-rules.js';
 import type { AdminCreateBookingDto } from '../bookings/dto/booking.dto.js';
-import type { AddOrderItemDto, AdminCheckoutOrderDto, CheckoutOrderDto, CreditNoteInputDto, OrderDiscountDto, OrderDto, OrderQueryDto, PayOrderDto } from './orders.dto.js';
+import type { AddOrderItemDto, AdminCheckoutOrderDto, CheckoutOrderDto, CreditNoteInputDto, OrderDiscountDto, OrderDto, OrderPointsDto, OrderQueryDto, PayOrderDto } from './orders.dto.js';
 
 type Tx = Prisma.TransactionClient;
 /** Shown numbers start at #1001 (the stored sequence starts at 1). */
@@ -185,6 +188,66 @@ export class OrdersService {
   }
 
   /**
+   * Dashboard: pays an order with the customer's loyalty points (whole points), oldest visit first. Same rules as the
+   * customer's own points payment: minimum points, balance, and maxRedeemPercent per visit. Confirmed at once; the
+   * ledger is debited per visit payment (one REDEEMED row each).
+   */
+  async payWithPoints(actor: AuthUser, id: string, dto: OrderPointsDto, now: Date = new Date()): Promise<OrderDto> {
+    await this.prisma.$transaction(async (tx) => {
+      const order = await this.lockOrder(tx, id);
+      const ids = (await tx.booking.findMany({ where: { orderId: id }, select: { id: true }, orderBy: { id: 'asc' } })).map((b) => b.id);
+      const locked = [];
+      for (const bookingId of ids) locked.push(await this.payments.lock(tx, bookingId));
+      await lockCustomer(tx, order.customerId);
+      const settings = await tx.loyaltySettings.findUnique({ where: { id: LOYALTY_SETTINGS_ID } });
+      const pointValue = new Prisma.Decimal(settings?.pointValueSar ?? DEFAULT_POINT_VALUE_SAR);
+      const minPoints = settings?.minRedeemPoints ?? DEFAULT_MIN_REDEEM_POINTS;
+      if (dto.points < minPoints) throw new AppException(ErrorCode.LOYALTY_BELOW_MINIMUM_REDEMPTION, HttpStatus.BAD_REQUEST, { minRedeemPoints: minPoints });
+      const available = await pointsBalance(tx, order.customerId);
+      if (dto.points > available) throw new AppException(ErrorCode.LOYALTY_INSUFFICIENT_POINTS, HttpStatus.CONFLICT, { balance: available });
+      const room: { id: string; points: number }[] = [];
+      let open = ZERO;
+      for (const b of [...locked].sort((a, c) => a.startsAt.getTime() - c.startsAt.getTime() || a.id.localeCompare(c.id))) {
+        if (!PAYABLE_BOOKING_STATUSES.includes(b.status)) continue;
+        const rows = await tx.payment.findMany({ where: { bookingId: b.id, status: { in: ['PENDING', 'CONFIRMED'] } } });
+        let o = outstandingAmount(b.totalPayable, sumAmounts(rows.filter((r) => r.status === 'CONFIRMED')), sumAmounts(rows.filter((r) => r.status === 'PENDING')));
+        open = open.add(o);
+        if (settings?.maxRedeemPercent) {
+          const cap = b.totalPayable.mul(settings.maxRedeemPercent).div(100).toDecimalPlaces(2, Prisma.Decimal.ROUND_DOWN);
+          o = Prisma.Decimal.min(o, Prisma.Decimal.max(cap.sub(sumAmounts(rows.filter((r) => r.status === 'CONFIRMED' && r.method === 'LOYALTY_POINTS'))), 0));
+        }
+        const pts = o.div(pointValue).floor().toNumber();
+        if (pts > 0) room.push({ id: b.id, points: pts });
+      }
+      if (open.lte(0)) throw new AppException(ErrorCode.ORDER_NOTHING_OUTSTANDING, HttpStatus.CONFLICT);
+      const amount = pointsToSar(dto.points, pointValue);
+      if (amount.gt(open)) throw new AppException(ErrorCode.PAYMENT_AMOUNT_EXCEEDS_OUTSTANDING, HttpStatus.BAD_REQUEST, { outstanding: moneyToApi(open) });
+      const shares = splitPoints(room, dto.points);
+      const placed = shares.reduce((n, x) => n + x.points, 0);
+      if (placed < dto.points) {
+        throw new AppException(ErrorCode.LOYALTY_REDEMPTION_LIMIT, HttpStatus.CONFLICT, { maxPercent: settings?.maxRedeemPercent ?? null, maxPoints: room.reduce((n, x) => n + x.points, 0) });
+      }
+      for (const share of shares) {
+        const sar = pointsToSar(share.points, pointValue);
+        const pay = await tx.payment.create({
+          data: { bookingId: share.id, customerId: order.customerId, orderId: id, method: 'LOYALTY_POINTS', amount: sar, status: 'CONFIRMED', reviewedAt: now, reviewedByUserId: actor.id },
+        });
+        await tx.loyaltyTransaction.create({ data: { customerId: order.customerId, type: 'REDEEMED', points: -share.points, paymentId: pay.id, amountSar: sar, pointValueSar: pointValue } });
+        const b = await tx.booking.findUniqueOrThrow({ where: { id: share.id } });
+        const confirmed = sumAmounts(await tx.payment.findMany({ where: { bookingId: share.id, status: 'CONFIRMED' } }));
+        await tx.booking.update({ where: { id: share.id }, data: { paidAmount: confirmed, paymentStatus: bookingPaymentStatus(b.totalPayable, confirmed) } });
+        await creditLoyaltyIfEarned(tx, this.audit, share.id, actor.id);
+        await earnCommissionIfEligible(tx, this.audit, share.id, actor.id);
+      }
+      await this.audit.record(tx, {
+        actorUserId: actor.id, action: 'ORDER_POINTS_REDEEMED', entityType: 'ORDER', entityId: id,
+        after: { points: dto.points, amountSar: moneyToApi(amount), pointValueSar: pointValue.toNumber(), shares },
+      });
+    }, TX_OPTIONS);
+    return this.get(id);
+  }
+
+  /**
    * A manual discount on an order before its invoice: split across the unpaid share of its visits in proportion to what
    * each still owes. Each visit's totalPayable, discountAmount and VAT are updated; the breakdown keeps a record.
    */
@@ -326,6 +389,19 @@ export function allocateOldestFirst(open: { id: string; open: Prisma.Decimal }[]
     const share = Prisma.Decimal.min(left, o.open);
     out.push({ id: o.id, amount: share });
     left = left.sub(share);
+  }
+  return out;
+}
+
+/** Places whole points oldest visit first, each visit up to its room. Caller checks the total fits. */
+export function splitPoints(room: { id: string; points: number }[], points: number): { id: string; points: number }[] {
+  const out: { id: string; points: number }[] = [];
+  let left = points;
+  for (const r of room) {
+    if (left <= 0) break;
+    const p = Math.min(left, r.points);
+    if (p > 0) out.push({ id: r.id, points: p });
+    left -= p;
   }
   return out;
 }

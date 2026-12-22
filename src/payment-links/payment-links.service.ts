@@ -59,12 +59,52 @@ export class PaymentLinksService {
     return outstandingAmount(booking.totalPayable, sumAmounts(rows.filter((r) => r.status === 'CONFIRMED')), sumAmounts(rows.filter((r) => r.status === 'PENDING')));
   }
 
+  /** An order's payable visits with what each still owes, oldest visit first (rows must already be locked). */
+  private async orderOpen(tx: Tx, orderId: string): Promise<{ booking: Booking; open: Prisma.Decimal }[]> {
+    const rows = await tx.booking.findMany({ where: { orderId }, orderBy: [{ startsAt: 'asc' }, { id: 'asc' }] });
+    const out: { booking: Booking; open: Prisma.Decimal }[] = [];
+    for (const b of rows) if (PAYABLE_BOOKING_STATUSES.includes(b.status)) out.push({ booking: b, open: await this.open(tx, b) });
+    return out;
+  }
+  private async lockOrder(tx: Tx, orderId: string): Promise<void> {
+    const found = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM orders WHERE id = ${orderId} FOR UPDATE`;
+    if (found.length === 0) throw new AppException(ErrorCode.ORDER_NOT_FOUND, HttpStatus.NOT_FOUND);
+    const ids = (await tx.booking.findMany({ where: { orderId }, select: { id: true }, orderBy: { id: 'asc' } })).map((b) => b.id);
+    for (const id of ids) await tx.$queryRaw`SELECT id FROM bookings WHERE id = ${id} FOR UPDATE`;
+  }
+
+  /** A link for a whole order (replaces its earlier pending order links). */
+  private async createForOrder(actor: AuthUser, dto: CreatePaymentLinkDto, scope: BranchScope | undefined, now: Date): Promise<string> {
+    return this.prisma.$transaction(async (tx) => {
+      await this.lockOrder(tx, dto.orderId!);
+      const visits = await this.orderOpen(tx, dto.orderId!);
+      for (const v of visits) assertInScope(scope, v.booking.branchId);
+      const open = visits.reduce((s, v) => s.add(v.open), new Prisma.Decimal(0));
+      if (open.lte(0)) throw new AppException(ErrorCode.ORDER_NOTHING_OUTSTANDING, HttpStatus.CONFLICT);
+      const amount = dto.amount !== undefined ? moneyFromApi(dto.amount) : open;
+      if (amount.gt(open)) throw new AppException(ErrorCode.PAYMENT_AMOUNT_EXCEEDS_OUTSTANDING, HttpStatus.CONFLICT, { outstanding: moneyToApi(open) });
+      await tx.paymentLink.updateMany({ where: { orderId: dto.orderId!, status: 'PENDING' }, data: { status: 'CANCELLED' } });
+      const first = visits.find((v) => v.open.gt(0))!.booking;
+      const link = await tx.paymentLink.create({
+        data: {
+          token: randomBytes(12).toString('base64url'), bookingId: first.id, orderId: dto.orderId!, amount,
+          expiresAt: new Date(now.getTime() + (dto.expiresInHours ?? DEFAULT_HOURS) * 3600_000), createdByUserId: actor.id,
+        },
+      });
+      await this.audit.record(tx, { actorUserId: actor.id, action: 'PAYMENT_LINK_CREATED', entityType: 'PAYMENT_LINK', entityId: link.id, after: { orderId: dto.orderId, amount: moneyToApi(amount) } });
+      return link.id;
+    });
+  }
+
   /** A new link replaces the booking's earlier pending ones (they are cancelled). */
   async create(actor: AuthUser, dto: CreatePaymentLinkDto, scope?: BranchScope, now = new Date()): Promise<PaymentLinkDto> {
     this.requireGateway();
-    const id = await this.prisma.$transaction(async (tx) => {
-      await tx.$queryRaw`SELECT id FROM bookings WHERE id = ${dto.bookingId} FOR UPDATE`;
-      const booking = await tx.booking.findUnique({ where: { id: dto.bookingId } });
+    if (!dto.bookingId === !dto.orderId) {
+      throw new AppException(ErrorCode.VALIDATION_FAILED, HttpStatus.BAD_REQUEST, { fields: [{ field: 'bookingId', errors: ['exactlyOneOfBookingIdOrOrderId'] }] });
+    }
+    const id = dto.orderId ? await this.createForOrder(actor, dto, scope, now) : await this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM bookings WHERE id = ${dto.bookingId!} FOR UPDATE`;
+      const booking = await tx.booking.findUnique({ where: { id: dto.bookingId! } });
       if (!booking) throw new AppException(ErrorCode.BOOKING_NOT_FOUND, HttpStatus.NOT_FOUND);
       assertInScope(scope, booking.branchId);
       if (!PAYABLE_BOOKING_STATUSES.includes(booking.status)) throw new AppException(ErrorCode.BOOKING_NOT_PAYABLE, HttpStatus.CONFLICT);
@@ -135,9 +175,16 @@ export class PaymentLinksService {
     const customer = await this.prisma.user.findUnique({ where: { id: booking.customerId }, select: { name: true } });
     return {
       amount: moneyToApi(link.amount), status: linkState(link, now), expiresAt: link.expiresAt.toISOString(),
-      serviceNameAr: booking.serviceNameAr, date: fromDbDate(booking.date), startTime: booking.startTime,
+      serviceNameAr: link.orderId ? await this.orderTitle(link.orderId) : booking.serviceNameAr, date: fromDbDate(booking.date), startTime: booking.startTime,
       customerFirstName: (customer?.name ?? '').trim().split(/\s+/)[0] ?? '',
     };
+  }
+
+  /** "طلب #1005: A + B + C" for the pay page and the gateway description. */
+  private async orderTitle(orderId: string): Promise<string> {
+    const o = await this.prisma.order.findUniqueOrThrow({ where: { id: orderId }, select: { number: true, bookings: { select: { serviceNameAr: true, status: true }, orderBy: { startsAt: 'asc' } } } });
+    const names = o.bookings.filter((b) => PAYABLE_BOOKING_STATUSES.includes(b.status)).map((b) => b.serviceNameAr);
+    return `طلب #${o.number + 1000}: ${names.join(' + ')}`;
   }
 
   /** Starts a gateway charge for the link and returns the gateway's payment page. */
@@ -148,11 +195,14 @@ export class PaymentLinksService {
     const state = linkState(link, now);
     if (state !== 'PENDING') throw unavailable(state);
     const booking = await this.prisma.booking.findUniqueOrThrow({ where: { id: link.bookingId } });
-    if (!PAYABLE_BOOKING_STATUSES.includes(booking.status) || link.amount.gt(await this.open(this.prisma, booking))) throw unavailable('BOOKING_CHANGED');
+    if (link.orderId) {
+      const open = (await this.orderOpen(this.prisma, link.orderId)).reduce((s, v) => s.add(v.open), new Prisma.Decimal(0));
+      if (link.amount.gt(open)) throw unavailable('BOOKING_CHANGED');
+    } else if (!PAYABLE_BOOKING_STATUSES.includes(booking.status) || link.amount.gt(await this.open(this.prisma, booking))) throw unavailable('BOOKING_CHANGED');
     const customer = await this.prisma.user.findUnique({ where: { id: booking.customerId }, select: { name: true, phone: true, email: true } });
     try {
       const charge = await gateway.createCharge({
-        amount: moneyToApi(link.amount), linkId: link.id, bookingId: booking.id, description: booking.serviceNameAr,
+        amount: moneyToApi(link.amount), linkId: link.id, bookingId: booking.id, description: link.orderId ? await this.orderTitle(link.orderId) : booking.serviceNameAr,
         customer: { name: customer?.name ?? '', phone: customer?.phone ?? null, email: customer?.email ?? null },
         returnUrl: `${this.siteUrl()}/pay/${link.token}/return`,
         webhookUrl: `${this.apiUrl()}/api/v1/webhooks/${gateway.name}`,
@@ -200,6 +250,7 @@ export class PaymentLinksService {
       if (!link) throw notFound();
       if (link.status === 'PAID') return link.paidChargeId === chargeId ? 'already' : null;
       if (!charge || charge.reference !== link.id || charge.status !== 'CAPTURED' || charge.currency !== 'SAR' || !moneyFromApi(charge.amount).equals(link.amount)) return null;
+      if (link.orderId) return this.settleOrder(tx, link, chargeId, now);
       await tx.$queryRaw`SELECT id FROM bookings WHERE id = ${link.bookingId} FOR UPDATE`;
       const booking = await tx.booking.findUniqueOrThrow({ where: { id: link.bookingId } });
       const fits = PAYABLE_BOOKING_STATUSES.includes(booking.status) && link.amount.lte(await this.open(tx, booking));
@@ -231,6 +282,54 @@ export class PaymentLinksService {
     return event !== null;
   }
 
+  /**
+   * Order link paid: split oldest visit first into one CONFIRMED online payment per visit. If the order no longer owes
+   * the whole amount, one PENDING payment on the link's visit is kept for the team to review (never overpays).
+   */
+  private async settleOrder(tx: Tx, link: PaymentLink, chargeId: string, now: Date): Promise<CustomerEvent | 'review'> {
+    await this.lockOrder(tx, link.orderId!);
+    const visits = await this.orderOpen(tx, link.orderId!);
+    const open = visits.reduce((s, v) => s.add(v.open), new Prisma.Decimal(0));
+    const fits = link.amount.lte(open);
+    const created: { bookingId: string; paymentId: string; amount: Prisma.Decimal }[] = [];
+    if (fits) {
+      let left = link.amount;
+      for (const v of visits) {
+        if (left.lte(0)) break;
+        if (v.open.lte(0)) continue;
+        const share = Prisma.Decimal.min(left, v.open);
+        const p = await tx.payment.create({
+          data: { bookingId: v.booking.id, customerId: v.booking.customerId, orderId: link.orderId, method: 'ONLINE', amount: share, reference: chargeId, status: 'CONFIRMED', reviewedAt: now },
+        });
+        const confirmed = sumAmounts(await tx.payment.findMany({ where: { bookingId: v.booking.id, status: 'CONFIRMED' } }));
+        await tx.booking.update({ where: { id: v.booking.id }, data: { paidAmount: confirmed, paymentStatus: bookingPaymentStatus(v.booking.totalPayable, confirmed) } });
+        await creditLoyaltyIfEarned(tx, this.audit, v.booking.id, link.createdByUserId);
+        await earnCommissionIfEligible(tx, this.audit, v.booking.id, link.createdByUserId);
+        created.push({ bookingId: v.booking.id, paymentId: p.id, amount: share });
+        left = left.sub(share);
+      }
+    } else {
+      const b = await tx.booking.findUniqueOrThrow({ where: { id: link.bookingId } });
+      const p = await tx.payment.create({
+        data: { bookingId: b.id, customerId: b.customerId, orderId: link.orderId, method: 'ONLINE', amount: link.amount, reference: chargeId, status: 'PENDING' },
+      });
+      created.push({ bookingId: b.id, paymentId: p.id, amount: link.amount });
+    }
+    await tx.paymentLink.update({ where: { id: link.id }, data: { status: 'PAID', paidChargeId: chargeId, paymentId: created[0]!.paymentId, paidAt: now } });
+    await this.audit.record(tx, {
+      actorUserId: null, action: 'PAYMENT_LINK_PAID', entityType: 'PAYMENT_LINK', entityId: link.id,
+      after: { orderId: link.orderId, chargeId, amount: moneyToApi(link.amount), needsReview: !fits, shares: created.map((c) => ({ bookingId: c.bookingId, paymentId: c.paymentId, amount: moneyToApi(c.amount) })) },
+    });
+    if (!fits) return 'review';
+    const first = visits.find((v) => v.booking.id === created[0]!.bookingId)!.booking;
+    const ev = {
+      kind: 'PAYMENT_CONFIRMED', customerId: first.customerId, bookingId: first.id, paymentId: created[0]!.paymentId, serviceNameAr: first.serviceNameAr,
+      date: fromDbDate(first.date), startTime: first.startTime, amount: moneyToApi(link.amount),
+    } as CustomerEvent;
+    await this.notifier?.record(tx, ev);
+    return ev;
+  }
+
   private async toDtos(rows: PaymentLink[], now: Date): Promise<PaymentLinkDto[]> {
     const bookings = await this.prisma.booking.findMany({ where: { id: { in: [...new Set(rows.map((r) => r.bookingId))] } }, select: { id: true, customerId: true, serviceNameAr: true } });
     const users = await this.prisma.user.findMany({ where: { id: { in: [...new Set(bookings.map((b) => b.customerId))] } }, select: { id: true, name: true, phone: true } });
@@ -241,7 +340,7 @@ export class PaymentLinksService {
       return {
         id: l.id, token: l.token, url: `${site}/pay/${l.token}`, bookingId: l.bookingId, amount: moneyToApi(l.amount), status: linkState(l, now),
         expiresAt: l.expiresAt.toISOString(), paidAt: l.paidAt?.toISOString() ?? null, createdAt: l.createdAt.toISOString(),
-        customer: u ? { name: u.name ?? '', phone: u.phone ?? null } : null, serviceNameAr: b?.serviceNameAr ?? '',
+        customer: u ? { name: u.name ?? '', phone: u.phone ?? null } : null, serviceNameAr: b?.serviceNameAr ?? '', orderId: l.orderId,
       };
     });
   }
