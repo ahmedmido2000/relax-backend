@@ -115,7 +115,7 @@ export class UpdateGiftCardOrderDto {
 }
 
 /** Content keys the storefront reads. */
-export const CONTENT_KEYS = ['faq', 'page:about', 'page:privacy', 'page:terms', 'page:cancellation', 'banners', 'home', 'contact'] as const;
+export const CONTENT_KEYS = ['faq', 'page:about', 'page:privacy', 'page:terms', 'page:cancellation', 'banners', 'home', 'contact', 'business'] as const;
 export type ContentKey = (typeof CONTENT_KEYS)[number];
 
 export class SiteContentDto {

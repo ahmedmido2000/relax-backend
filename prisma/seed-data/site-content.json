@@ -159,5 +159,13 @@
     "featuredServiceIds": [],
     "featuredPackageIds": [],
     "hiddenSections": []
+  },
+  "business": {
+    "legalNameAr": "",
+    "legalNameEn": "",
+    "crNumber": "",
+    "vatNumber": "",
+    "nationalAddressAr": "",
+    "nationalAddressEn": ""
   }
 }

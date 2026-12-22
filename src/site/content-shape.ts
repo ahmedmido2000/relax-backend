@@ -68,6 +68,19 @@ export function contentShapeErrors(key: ContentKey, body: unknown): string[] {
     if (!optStr(b.hoursAr, 120)) errors.push('hoursAr');
     return errors;
   }
+  if (key === 'business') {
+    // Legal business details (commercial registration, VAT certificate, national address) shown in the site footer
+    // and on tax invoices. Each field may stay empty until the owner fills it; a filled one must be well formed.
+    const opt = (v: unknown, re: RegExp) => v == null || v === '' || (typeof v === 'string' && re.test(v));
+    const text = (v: unknown, max: number) => v == null || v === '' || str(v, max);
+    if (!text(b.legalNameAr, 200)) errors.push('legalNameAr');
+    if (!text(b.legalNameEn, 200)) errors.push('legalNameEn');
+    if (!opt(b.crNumber, /^[0-9]{10}$/)) errors.push('crNumber');
+    if (!opt(b.vatNumber, /^3[0-9]{13}3$/)) errors.push('vatNumber');
+    if (!text(b.nationalAddressAr, 300)) errors.push('nationalAddressAr');
+    if (!text(b.nationalAddressEn, 300)) errors.push('nationalAddressEn');
+    return errors;
+  }
   if (key === 'faq') {
     if (!Array.isArray(b.items) || b.items.length > 200) return ['items'];
     b.items.forEach((it, i) => {
