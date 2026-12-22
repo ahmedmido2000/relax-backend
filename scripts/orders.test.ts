@@ -1,6 +1,7 @@
 /** Stage 8: pure order rules (payment split oldest-first, order total). The full flow is checked live against the API. */
 import assert from 'node:assert/strict';
 import { Prisma } from '../src/generated/prisma/client.js';
+import { cleanFileName, decodeUploadName, sniffDocument } from '../src/orders/order-log.service.js';
 import { allocateOldestFirst, orderTotal, splitPoints, spreadDiscount } from '../src/orders/orders.service.js';
 
 const D = (v: number | string) => new Prisma.Decimal(v);
@@ -37,5 +38,13 @@ check('discount: proportional to what each visit owes, rest to the last, sums ex
 check('points: whole points oldest visit first, each up to its room', () => {
   assert.deepEqual(splitPoints([{ id: 'a', points: 300 }, { id: 'b', points: 500 }], 600), [{ id: 'a', points: 300 }, { id: 'b', points: 300 }]);
   assert.deepEqual(splitPoints([{ id: 'a', points: 100 }], 250), [{ id: 'a', points: 100 }]);
+});
+check('documents: type by content, display name cleaned', () => {
+  assert.equal(sniffDocument(Buffer.from('%PDF-1.7 x'))?.contentType, 'application/pdf');
+  assert.equal(sniffDocument(Buffer.from('<html>')), null);
+  assert.equal(cleanFileName('../../etc/إيصال "تحويل".pdf', 'pdf'), 'إيصال تحويل.pdf');
+  assert.equal(cleanFileName(undefined, 'png'), 'document.png');
+  assert.equal(decodeUploadName(Buffer.from('إيصال.pdf', 'utf8').toString('latin1')), 'إيصال.pdf');
+  assert.equal(decodeUploadName('receipt.pdf'), 'receipt.pdf');
 });
 console.log(`orders: ${passed} checks passed`);

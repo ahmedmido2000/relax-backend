@@ -1,4 +1,9 @@
-import { Body, Controller, Get, HttpCode, Module, Param, Post, Query } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Module, Param, Post, Query, Res, UploadedFile, UseInterceptors } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
+import type { Response } from 'express';
+import { IsString, MaxLength, MinLength } from 'class-validator';
+import { Trim } from '../common/validation.js';
+import { MAX_ORDER_DOCUMENT_BYTES, OrderLogService, type OrderLogDto } from './order-log.service.js';
 import { ApiTags } from '@nestjs/swagger';
 import { CurrentUser, Roles, type AuthUser } from '../auth/auth.decorators.js';
 import { BookingsModule } from '../bookings/bookings.module.js';
@@ -8,13 +13,45 @@ import { Permissions } from '../rbac/permissions.decorator.js';
 import { AddOrderItemDto, AdminCheckoutOrderDto, CheckoutOrderDto, CreditNoteInputDto, OrderDiscountDto, OrderPointsDto, OrderQueryDto, PayOrderDto, type OrderDto } from './orders.dto.js';
 import { OrdersService } from './orders.service.js';
 
+class OrderNoteDto {
+  @Trim() @IsString() @MinLength(2) @MaxLength(2000) body!: string;
+}
+
 /** Stage 8: one order, several bookings (dashboard). */
 @ApiTags('orders')
 @ApiAuthErrors()
 @Roles('ADMIN')
 @Controller('orders')
 export class OrdersController {
-  constructor(private readonly orders: OrdersService) {}
+  constructor(private readonly orders: OrdersService, private readonly logs: OrderLogService) {}
+
+  /** The order's log: activity (audit of the order, its visits, payments and links), notifications, notes, documents. */
+  @Permissions('bookings:read')
+  @Get(':id/log')
+  log(@Param('id') id: string): Promise<OrderLogDto> { return this.logs.log(id); }
+
+  @Permissions('bookings:update')
+  @Post(':id/notes')
+  addNote(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: OrderNoteDto): Promise<OrderLogDto> { return this.logs.addNote(user, id, dto.body); }
+
+  /** multipart/form-data field `file`: PDF, JPEG, PNG or WebP up to 10 MB (checked by content). Stored privately. */
+  @Permissions('bookings:update')
+  @Post(':id/documents')
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: MAX_ORDER_DOCUMENT_BYTES, files: 1 } }))
+  addDocument(@CurrentUser() user: AuthUser, @Param('id') id: string, @UploadedFile() file?: { buffer: Buffer; originalname?: string }): Promise<OrderLogDto> {
+    return this.logs.addDocument(user, id, file);
+  }
+
+  @Permissions('bookings:read')
+  @Get(':id/documents/:documentId')
+  async document(@Param('id') id: string, @Param('documentId') documentId: string, @Res() res: Response): Promise<void> {
+    const d = await this.logs.readDocument(id, documentId);
+    res.setHeader('Content-Type', d.contentType);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.setHeader('Content-Disposition', `attachment; filename="document"; filename*=UTF-8''${encodeURIComponent(d.fileName)}`);
+    res.send(d.data);
+  }
 
   @Permissions('bookings:read')
   @Get()
@@ -80,6 +117,6 @@ export class MyOrdersController {
 @Module({
   imports: [BookingsModule, PaymentsModule],
   controllers: [OrdersController, MyOrdersController],
-  providers: [OrdersService],
+  providers: [OrdersService, OrderLogService],
 })
 export class OrdersModule {}

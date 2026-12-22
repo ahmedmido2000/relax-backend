@@ -23,3 +23,6 @@ backups/
 
 # WhatsApp Lite linked-device session (secret: anyone with it can send as the linked number)
 .whatsapp-auth/
+
+# Order documents (private)
+private-uploads/

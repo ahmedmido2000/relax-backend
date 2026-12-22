@@ -1641,6 +1641,8 @@ model Order {
   bookings    Booking[]
   payments    Payment[]
   creditNotes CreditNote[]
+  notes       OrderNote[]
+  documents   OrderDocument[]
 
   @@unique([customerId, requestKey])
   @@index([customerId, createdAt])
@@ -1662,4 +1664,37 @@ model CreditNote {
 
   @@index([orderId])
   @@map("credit_notes")
+}
+
+/// Dashboard: a team note on an order (never shown to the customer).
+model OrderNote {
+  id           String   @id @default(cuid())
+  orderId      String   @map("order_id")
+  authorUserId String   @map("author_user_id")
+  body         String
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([orderId, createdAt])
+  @@map("order_notes")
+}
+
+/// Dashboard: a file attached to an order (receipt, transfer proof...). Stored privately (PRIVATE_UPLOADS_DIR), never
+/// under the public uploads folder; downloaded only through the authenticated orders API.
+model OrderDocument {
+  id               String   @id @default(cuid())
+  orderId          String   @map("order_id")
+  /// Original name for display only (cleaned); the file on disk has a random name.
+  fileName         String   @map("file_name")
+  storedName       String   @unique @map("stored_name")
+  contentType      String   @map("content_type")
+  bytes            Int
+  uploadedByUserId String   @map("uploaded_by_user_id")
+  createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  order Order @relation(fields: [orderId], references: [id], onDelete: Restrict)
+
+  @@index([orderId, createdAt])
+  @@map("order_documents")
 }
