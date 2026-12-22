@@ -3,6 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { MAIL_PROVIDER, UnconfiguredMailProvider, type MailProvider } from './mail.provider.js';
 import { isValidMailFrom, ResendMailProvider } from './resend.provider.js';
 import { DevOutboxController } from './dev-outbox.controller.js';
+import { MailAdminController } from './mail-admin.controller.js';
 import { DEV_OUTBOX_PROVIDER, DevOutboxMailProvider, isDevelopmentEnv } from './dev-outbox.provider.js';
 
 /**
@@ -39,7 +40,7 @@ export function createMailProvider(config: Pick<ConfigService, 'get'>, fetchImpl
 
 /** P2: binds the account-email provider (see createMailProvider). The dev outbox route answers 404 unless active. */
 @Module({
-  controllers: [DevOutboxController],
+  controllers: [DevOutboxController, MailAdminController],
   providers: [{ provide: MAIL_PROVIDER, inject: [ConfigService], useFactory: (config: ConfigService) => createMailProvider(config) }],
   exports: [MAIL_PROVIDER],
 })
