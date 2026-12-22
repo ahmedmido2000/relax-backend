@@ -23,15 +23,18 @@ type CityWithRelations = Prisma.CityGetPayload<{ include: typeof cityInclude }>;
 
 const isAdmin = (user?: AuthUser) => user?.role === 'ADMIN';
 
+/** A city the site may show: switched on, with at least one branch switched on (nothing to book otherwise). */
+export const PUBLIC_CITY_WHERE = { active: true, branches: { some: { active: true } } } as const;
+
 @Injectable()
 export class CitiesService {
   constructor(private readonly prisma: PrismaService) {}
 
-  /** Visitors (anonymous, CLIENT, STAFF): active cities only. Admin token: every city. */
+  /** Visitors (anonymous, CLIENT, STAFF): active cities with at least one active branch. Admin token: every city. */
   async list(user?: AuthUser): Promise<CityDto[]> {
     const admin = isAdmin(user);
     const cities = await this.prisma.city.findMany({
-      where: admin ? undefined : { active: true },
+      where: admin ? undefined : PUBLIC_CITY_WHERE,
       include: admin ? cityInclude : publicCityInclude,
       orderBy: [{ sortOrder: 'asc' }, { nameAr: 'asc' }],
     });
@@ -46,6 +49,7 @@ export class CitiesService {
   private async find(id: string, admin: boolean): Promise<CityWithRelations> {
     const city = await this.prisma.city.findUnique({ where: { id }, include: admin ? cityInclude : publicCityInclude });
     if (!city || (!admin && !city.active)) throw new AppException(ErrorCode.CITY_NOT_FOUND, HttpStatus.NOT_FOUND);
+    if (!admin && (await this.prisma.branch.count({ where: { cityId: id, active: true } })) === 0) throw new AppException(ErrorCode.CITY_NOT_FOUND, HttpStatus.NOT_FOUND);
     return city;
   }
 
