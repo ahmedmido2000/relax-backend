@@ -73,5 +73,10 @@
     "esbuild@0.28.2": true,
     "@scarf/scarf": false,
     "argon2": false
+  },
+  "overrides": {
+    "cross-spawn": "7.1.2",
+    "effect": "3.22.6",
+    "mysql2": "3.27.0"
   }
 }

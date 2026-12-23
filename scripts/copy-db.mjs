@@ -1,7 +1,8 @@
 // Copies every row from one PostgreSQL database to another with the same schema (no pg_dump needed).
 // Usage: SOURCE_DATABASE_URL=... TARGET_DATABASE_URL=... node scripts/copy-db.mjs
 // The target must already be migrated (npx prisma migrate deploy). Its data is replaced: every table except
-// _prisma_migrations is emptied first. Tables are copied parents first, following foreign keys.
+// _prisma_migrations is emptied first. Tables are copied parents first, following foreign keys. Number counters
+// (order, invoice and credit note numbers) continue from the source.
 import pg from 'pg';
 
 const source = process.env.SOURCE_DATABASE_URL;
@@ -70,6 +71,12 @@ try {
       await dst.query(`INSERT INTO ${q(table)} (${cols.map(q).join(', ')}) VALUES ${tuples.join(', ')}`, values);
     }
     console.log(`${table}: ${rows.length}`);
+  }
+  const { rows: sequences } = await src.query(`SELECT sequencename AS name FROM pg_sequences WHERE schemaname = 'public'`);
+  for (const { name } of sequences) {
+    const { rows: [seq] } = await src.query(`SELECT last_value, is_called FROM ${q(name)}`);
+    await dst.query('SELECT setval($1::regclass, $2, $3)', [`public.${q(name)}`, seq.last_value, seq.is_called]);
+    console.log(`${name}: ${seq.last_value}`);
   }
   await dst.query('COMMIT');
   console.log('Done.');

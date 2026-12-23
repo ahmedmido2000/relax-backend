@@ -39,7 +39,8 @@ export function checkAdminTransition(from: BookingStatus, to: BookingStatus, sta
 
 /**
  * Staff transitions on their own assigned bookings: CONFIRMED -> ON_THE_WAY -> IN_PROGRESS -> COMPLETED, and
- * NO_SHOW from CONFIRMED or ON_THE_WAY. COMPLETED and NO_SHOW only once the start time has passed.
+ * NO_SHOW from CONFIRMED or ON_THE_WAY. ON_THE_WAY only from 3 hours before the start, IN_PROGRESS from 1 hour before,
+ * COMPLETED and NO_SHOW only once the start time has passed.
  * Staff never confirm, cancel or touch PENDING / final bookings.
  */
 const STAFF_TRANSITIONS: Partial<Record<BookingStatus, readonly BookingStatus[]>> = {
@@ -47,8 +48,15 @@ const STAFF_TRANSITIONS: Partial<Record<BookingStatus, readonly BookingStatus[]>
   ON_THE_WAY: ['IN_PROGRESS', 'NO_SHOW'],
   IN_PROGRESS: ['COMPLETED'],
 };
+/** Earliest a staff member may set off or start, so a visit days away cannot be closed (and paid commission) today. */
+export const STAFF_ON_THE_WAY_MAX_EARLY_MINUTES = 180;
+export const STAFF_START_MAX_EARLY_MINUTES = 60;
+
 export function checkStaffTransition(from: BookingStatus, to: BookingStatus, startsAt: Date, now: Date): TransitionProblem {
   if (!(STAFF_TRANSITIONS[from] ?? []).includes(to)) return 'INVALID_TRANSITION';
+  const minutesLeft = (startsAt.getTime() - now.getTime()) / 60_000;
+  if (to === 'ON_THE_WAY' && minutesLeft > STAFF_ON_THE_WAY_MAX_EARLY_MINUTES) return 'NOT_STARTED_YET';
+  if (to === 'IN_PROGRESS' && minutesLeft > STAFF_START_MAX_EARLY_MINUTES) return 'NOT_STARTED_YET';
   // A session the staff member already marked as started may be finished at any time (she can start early).
   if ((to === 'COMPLETED' || to === 'NO_SHOW') && from !== 'IN_PROGRESS' && now.getTime() < startsAt.getTime()) return 'NOT_STARTED_YET';
   return null;

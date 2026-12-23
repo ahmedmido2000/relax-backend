@@ -12,7 +12,13 @@ assert.equal(checkStaffTransition('IN_PROGRESS', 'COMPLETED', start, before), nu
 assert.equal(checkStaffTransition('IN_PROGRESS', 'COMPLETED', start, after), null);
 assert.equal(checkStaffTransition('IN_PROGRESS', 'NO_SHOW', start, after), 'INVALID_TRANSITION');
 assert.equal(checkStaffTransition('COMPLETED', 'IN_PROGRESS', start, after), 'INVALID_TRANSITION');
-console.log('staff transitions: 7 checks passed');
+const minutesBefore = (m: number) => new Date(start.getTime() - m * 60_000);
+assert.equal(checkStaffTransition('CONFIRMED', 'ON_THE_WAY', start, minutesBefore(180)), null);
+assert.equal(checkStaffTransition('CONFIRMED', 'ON_THE_WAY', start, minutesBefore(181)), 'NOT_STARTED_YET');
+assert.equal(checkStaffTransition('CONFIRMED', 'IN_PROGRESS', start, minutesBefore(60)), null);
+assert.equal(checkStaffTransition('CONFIRMED', 'IN_PROGRESS', start, minutesBefore(61)), 'NOT_STARTED_YET');
+assert.equal(checkStaffTransition('ON_THE_WAY', 'IN_PROGRESS', start, minutesBefore(61)), 'NOT_STARTED_YET');
+console.log('staff transitions: 12 checks passed');
 import { checkAdminTransition } from '../src/bookings/booking-rules.js';
 assert.equal(checkAdminTransition('PENDING', 'CONFIRMED', start, after), 'TIME_PASSED');
 assert.equal(checkAdminTransition('PENDING', 'CONFIRMED', start, before), null);
