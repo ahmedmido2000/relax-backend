@@ -5,6 +5,7 @@ import { riyadhToday } from '../automatic-discounts/automatic-discounts.service.
 import { AppException } from '../common/app.exception.js';
 import { ErrorCode } from '../common/error-codes.js';
 import { moneyToApi } from '../common/money.js';
+import { pageArgs, type PageQueryDto } from '../common/paging.js';
 import { Prisma, type GiftCard } from '../generated/prisma/client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { fromDbDate, toDbDate } from '../staff/staff-rules.js';
@@ -13,7 +14,6 @@ import { WalletService, type WalletSummaryDto } from '../wallet/wallet.service.j
 import { addTwelveMonths, generateGiftCardCode, hashGiftCardCode, normalizeGiftCardCode } from './gift-card-code.js';
 
 export type GiftCardStatus = 'ACTIVE' | 'REDEEMED' | 'EXPIRED' | 'CANCELLED';
-export const GIFT_CARDS_LIST_LIMIT = 200;
 
 /** Admin view. The full code is never returned again after creation (only its last 4 characters). */
 export interface GiftCardDto {
@@ -28,6 +28,15 @@ export interface GiftCardDto {
   cancelledAt: string | null;
   createdAt: string;
 }
+/** List row: who bought it, who it was for (cards issued from a site request) and who redeemed it. */
+export interface GiftCardListDto extends GiftCardDto {
+  sender: { name: string; phone: string } | null;
+  recipient: { name: string; phone: string | null } | null;
+  /** The sender's words to the recipient. */
+  message: string | null;
+  redeemedByName: string | null;
+}
+export type GiftCardSummaryDto = Record<GiftCardStatus, { count: number; amount: number }>;
 /** POST /gift-cards response: the card plus its full code, shown this one time only. */
 export interface CreatedGiftCardDto extends GiftCardDto {
   code: string;
@@ -80,14 +89,50 @@ export class GiftCardsService {
     private readonly wallet: WalletService,
   ) {}
 
-  async list(q: { status?: GiftCardStatus }, now: Date = new Date()): Promise<GiftCardDto[]> {
+  /** Newest first, one page. `q`: last 4 characters of the code, or the sender's / recipient's name or mobile. */
+  async list(q: { status?: GiftCardStatus; q?: string } & PageQueryDto, now: Date = new Date()): Promise<{ rows: GiftCardListDto[]; total: number }> {
     const today = riyadhToday(now);
-    const rows = await this.prisma.giftCard.findMany({
-      where: giftCardStatusWhere(q.status, today),
-      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-      take: GIFT_CARDS_LIST_LIMIT,
+    const where: Prisma.GiftCardWhereInput = { AND: [giftCardStatusWhere(q.status, today), await this.searchWhere(q.q)] };
+    const [cards, total] = await Promise.all([
+      this.prisma.giftCard.findMany({ where, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], ...pageArgs(q) }),
+      this.prisma.giftCard.count({ where }),
+    ]);
+    const orders = await this.prisma.giftCardOrder.findMany({ where: { giftCardId: { in: cards.map((c) => c.id) } } });
+    const users = await this.prisma.user.findMany({ where: { id: { in: cards.flatMap((c) => c.redeemedByUserId ?? []) } }, select: { id: true, name: true } });
+    const rows = cards.map((c) => {
+      const o = orders.find((x) => x.giftCardId === c.id);
+      return {
+        ...toGiftCardDto(c, today),
+        sender: o ? { name: o.senderName, phone: o.senderPhone } : null,
+        recipient: o ? { name: o.recipientName, phone: o.recipientPhone } : null,
+        message: o?.message ?? null,
+        redeemedByName: users.find((u) => u.id === c.redeemedByUserId)?.name ?? null,
+      };
     });
-    return rows.map((r) => toGiftCardDto(r, today));
+    return { rows, total };
+  }
+
+  /** Number and value of the cards in each status (ACTIVE = value customers can still use). */
+  async summary(now: Date = new Date()): Promise<GiftCardSummaryDto> {
+    const today = riyadhToday(now);
+    const entries = await Promise.all((['ACTIVE', 'REDEEMED', 'EXPIRED', 'CANCELLED'] as const).map(async (status) => {
+      const r = await this.prisma.giftCard.aggregate({ where: giftCardStatusWhere(status, today), _count: true, _sum: { amount: true } });
+      return [status, { count: r._count, amount: r._sum.amount ? moneyToApi(r._sum.amount) : 0 }] as const;
+    }));
+    return Object.fromEntries(entries) as GiftCardSummaryDto;
+  }
+
+  private async searchWhere(search?: string): Promise<Prisma.GiftCardWhereInput> {
+    const text = search?.trim();
+    if (!text) return {};
+    // Mobiles are stored as +9665...: a typed 05... matches without its leading zero.
+    const phone = text.replace(/[\s-]/g, '').replace(/^0/, '');
+    const byPhone = /^\+?\d{3,}$/.test(phone) ? [{ senderPhone: { contains: phone } }, { recipientPhone: { contains: phone } }] : [];
+    const orders = await this.prisma.giftCardOrder.findMany({
+      where: { giftCardId: { not: null }, OR: [{ senderName: { contains: text, mode: 'insensitive' } }, { recipientName: { contains: text, mode: 'insensitive' } }, ...byPhone] },
+      select: { giftCardId: true },
+    });
+    return { OR: [{ codeLast4: text.slice(-4).toUpperCase() }, { id: { in: orders.flatMap((o) => o.giftCardId ?? []) } }] };
   }
 
   /** Whole SAR 50-5000; expiry defaults to 12 months from today (Riyadh) and may not be in the past. */

@@ -45,6 +45,7 @@ export class FakePrisma {
     return Object.entries(where).every(([key, cond]) => {
       if (cond === undefined) return true;
       if (key === 'OR') return (cond as Row[]).some((w) => this.match(table, row, w));
+      if (key === 'AND') return (cond as Row[]).every((w) => this.match(table, row, w));
       const value = row[key];
       if (cond === null) return value === null || value === undefined;
       if (cond instanceof Date || typeof cond !== 'object') return sameValue(value, cond);

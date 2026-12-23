@@ -40,7 +40,7 @@ export class PublicSiteController {
     return this.site.createContactMessage(dto, user);
   }
 
-  /** Gift card request (no online payment yet: customer service contacts the sender to collect payment). */
+  /** Gift card request (paid with POST /public/gift-card-orders/:id/pay, or customer service contacts the sender to collect payment). */
   @PublicFormRateLimit()
   @Post('gift-card-orders')
   @ApiCreatedResponse({ schema: { properties: { id: { type: 'string' } } } })

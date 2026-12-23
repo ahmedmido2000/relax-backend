@@ -19,8 +19,19 @@ export class PaymentLinkQueryDto extends PageQueryDto {
   @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(100) bookingId?: string;
 }
 
-export class ConfirmPaymentDto {
-  /** The charge id the gateway put on the return URL (tap_id). Checked with the gateway, never trusted alone. */
+export type PayMethod = 'CARD' | 'TABBY';
+
+export class CheckoutDto {
+  /** Default CARD. */
+  @ApiPropertyOptional({ enum: ['CARD', 'TABBY'] }) @IsOptional() @IsIn(['CARD', 'TABBY']) method?: PayMethod;
+}
+
+export class PaymentMethodsDto {
+  @ApiProperty({ enum: ['CARD', 'TABBY'], isArray: true, description: 'Online methods that are switched on' }) methods!: PayMethod[];
+}
+
+export class ConfirmPaymentDto extends CheckoutDto {
+  /** The charge id the gateway put on the return URL (tap_id, or payment_id from Tabby). Checked with the gateway, never trusted alone. */
   @ApiProperty() @IsString() @MaxLength(100) chargeId!: string;
 }
 
@@ -30,7 +41,8 @@ export class PaymentLinkDto {
   @ApiProperty() id!: string;
   @ApiProperty() token!: string;
   @ApiProperty() url!: string;
-  @ApiProperty() bookingId!: string;
+  @ApiProperty({ type: String, nullable: true, description: 'Null for a gift card link' }) bookingId!: string | null;
+  @ApiProperty({ type: String, nullable: true, description: 'Set for a gift card link' }) giftCardOrderId!: string | null;
   @ApiProperty({ description: 'SAR' }) amount!: number;
   @ApiProperty({ enum: ['PENDING', 'PAID', 'EXPIRED', 'CANCELLED'] }) status!: PaymentLinkState;
   @ApiProperty() expiresAt!: string;
@@ -43,11 +55,13 @@ export class PaymentLinkDto {
 
 /** What the public pay page shows (no customer contact details). */
 export class PublicPaymentLinkDto {
+  @ApiProperty({ enum: ['BOOKING', 'GIFT_CARD'] }) kind!: 'BOOKING' | 'GIFT_CARD';
   @ApiProperty() amount!: number;
   @ApiProperty({ enum: ['PENDING', 'PAID', 'EXPIRED', 'CANCELLED'] }) status!: PaymentLinkState;
   @ApiProperty() expiresAt!: string;
   @ApiProperty() serviceNameAr!: string;
-  @ApiProperty() date!: string;
-  @ApiProperty() startTime!: string;
+  @ApiProperty({ description: 'Empty for a gift card' }) date!: string;
+  @ApiProperty({ description: 'Empty for a gift card' }) startTime!: string;
   @ApiProperty({ description: 'First name only' }) customerFirstName!: string;
+  @ApiProperty({ enum: ['CARD', 'TABBY'], isArray: true, description: 'Payment methods that are switched on' }) methods!: PayMethod[];
 }

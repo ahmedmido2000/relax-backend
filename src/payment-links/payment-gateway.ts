@@ -3,7 +3,7 @@ import { randomBytes } from 'node:crypto';
 /** A charge as the gateway reports it. Only the gateway's answer is trusted, never the browser's. */
 export interface GatewayCharge {
   id: string;
-  /** CAPTURED = paid. Anything else is not paid (INITIATED, DECLINED, CANCELLED, FAILED...). */
+  /** CAPTURED = paid. AUTHORIZED (Tabby) = reserved, still to be captured. Anything else is not paid (INITIATED, DECLINED, CANCELLED, FAILED...). */
   status: string;
   amount: number;
   currency: string;
@@ -14,9 +14,16 @@ export interface GatewayCharge {
 export interface CreateChargeInput {
   amount: number;
   linkId: string;
+  /** The booking or gift card request being paid. */
   bookingId: string;
   description: string;
+  /** What is sold, for Tabby (default Services). */
+  category?: string;
   customer: { name: string; phone: string | null; email: string | null };
+  /** Pay-later only: what the provider needs to assess the buyer. */
+  buyer?: { city: string; address: string; zip: string; registeredSince: Date; paidBookings: number; locale: 'ar' | 'en' };
+  /** Our pay page, for a customer who gives up or is refused. */
+  payUrl: string;
   /** Where the customer comes back after paying. */
   returnUrl: string;
   /** Server-to-server notice (the webhook). */
@@ -24,14 +31,24 @@ export interface CreateChargeInput {
 }
 
 export interface PaymentGateway {
-  readonly name: 'tap' | 'dev';
+  readonly name: 'tap' | 'dev' | 'tabby';
   createCharge(input: CreateChargeInput): Promise<{ chargeId: string; redirectUrl: string }>;
   getCharge(chargeId: string): Promise<GatewayCharge | null>;
+  /** Only for gateways that authorize first: take the money, or give the authorization up. */
+  capture?(charge: GatewayCharge): Promise<GatewayCharge | null>;
+  release?(chargeId: string): Promise<void>;
 }
 
+/** The card gateway (Tap, or the local dev one). */
 export const PAYMENT_GATEWAY = Symbol('PAYMENT_GATEWAY');
+/** Tabby, offered next to the card gateway when its keys are set. */
+export const TABBY_GATEWAY = Symbol('TABBY_GATEWAY');
 
 export class GatewayError extends Error {}
+/** The provider refused this buyer or amount before showing its page. */
+export class GatewayRejectedError extends Error {
+  constructor(readonly reason: string) { super(`rejected: ${reason}`); }
+}
 
 /** Tap Payments (api.tap.company v2). The secret key stays on the server; no card data passes through us. */
 export class TapGateway implements PaymentGateway {

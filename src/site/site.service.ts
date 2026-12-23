@@ -33,14 +33,14 @@ const ADMIN_NOTICES = {
   CONTACT_MESSAGE_RECEIVED: { titleAr: 'رسالة تواصل جديدة', bodyAr: 'وصلت رسالة جديدة من نموذج تواصل معنا في الموقع.' },
   COMPLAINT_RECEIVED: { titleAr: 'شكوى جديدة', bodyAr: 'وصلت شكوى جديدة من عميلة تحتاج متابعة.' },
   CONTACT_FOLLOWUP_RECEIVED: { titleAr: 'رد جديد من عميلة', bodyAr: 'عميلة ردّت على محادثة في صندوق الوارد.' },
-  GIFT_CARD_ORDER_RECEIVED: { titleAr: 'طلب بطاقة إهداء جديد', bodyAr: 'وصل طلب بطاقة إهداء جديد من الموقع بانتظار التواصل والدفع.' },
+  GIFT_CARD_ORDER_RECEIVED: { titleAr: 'طلب بطاقة إهداء جديد', bodyAr: 'وصل طلب بطاقة إهداء جديد من الموقع، ولم يُدفع بعد.' },
 } as const;
 
 /** Answer for honeypot submissions: looks like a success, nothing is stored. */
 const DISCARDED = 'discarded';
 
 /**
- * Site: contact form messages, gift card requests (no online payment: the admin collects payment, then issues
+ * Site: contact form messages, gift card requests (paid online through payment-links, or collected by the admin, who then issues
  * the card through the gift-cards module and it is linked here) and editable storefront content.
  */
 @Injectable()
@@ -308,7 +308,7 @@ function publicContent(c: SiteContentDto, publicView: boolean, now: Date): SiteC
 const toGiftOrderDto = (r: GiftCardOrder): GiftCardOrderDto => ({
   id: r.id, amount: moneyToApi(r.amount), senderName: r.senderName, senderPhone: r.senderPhone, senderEmail: r.senderEmail,
   recipientName: r.recipientName, recipientPhone: r.recipientPhone, message: r.message, status: r.status,
-  giftCardId: r.giftCardId, adminNote: r.adminNote, createdAt: r.createdAt.toISOString(),
+  giftCardId: r.giftCardId, adminNote: r.adminNote, paidAt: r.paidAt?.toISOString() ?? null, paidMethod: r.paidMethod, createdAt: r.createdAt.toISOString(),
 });
 
 const toContentDto = (r: SiteContent): SiteContentDto => ({

@@ -58,8 +58,8 @@ export class CreateBookingDto {
   @IsString()
   @Matches(COUPON_CODE)
   couponCode?: string;
-  /** Checkout: how she will pay. Stored for the team; payments themselves are recorded as before. */
-  @ApiPropertyOptional({ enum: ['CASH', 'BANK_TRANSFER'] }) @IsOptional() @IsIn(['CASH', 'BANK_TRANSFER']) paymentMethod?: 'CASH' | 'BANK_TRANSFER';
+  /** Checkout: how she will pay. Stored for the team; CARD / TABBY are then paid with POST /me/orders/:id/pay. */
+  @ApiPropertyOptional({ enum: ['CASH', 'BANK_TRANSFER', 'CARD', 'TABBY'] }) @IsOptional() @IsIn(['CASH', 'BANK_TRANSFER', 'CARD', 'TABBY']) paymentMethod?: 'CASH' | 'BANK_TRANSFER' | 'CARD' | 'TABBY';
   @ApiPropertyOptional({ type: BookingGiftDto }) @IsOptional() @ValidateNested() @Type(() => BookingGiftDto) gift?: BookingGiftDto;
 }
 
@@ -223,7 +223,7 @@ export class CustomerBookingDto {
   @ApiProperty({ type: [BookingExtraServiceDto] }) extraServices!: BookingExtraServiceDto[];
   @ApiProperty({ type: BookingPricingDto }) pricing!: BookingPricingDto;
   @ApiProperty({ type: String, nullable: true }) customerNotes!: string | null;
-  @ApiProperty({ type: String, nullable: true, enum: ['CASH', 'BANK_TRANSFER'] }) preferredPaymentMethod!: string | null;
+  @ApiProperty({ type: String, nullable: true, enum: ['CASH', 'BANK_TRANSFER', 'CARD', 'TABBY'] }) preferredPaymentMethod!: string | null;
   @ApiPropertyOptional({ type: BookingGiftDto, nullable: true }) gift!: BookingGiftDto | null;
   @ApiPropertyOptional({ type: Object, nullable: true, description: 'Site: copy of the saved address chosen at booking (AddressDto shape)' }) address!: Record<string, unknown> | null;
   @ApiProperty({ type: String, nullable: true }) cancelledAt!: string | null;

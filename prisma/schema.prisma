@@ -1212,8 +1212,8 @@ enum GiftCardOrderStatus {
   CANCELLED
 }
 
-/// Site: a gift card request from the storefront. No online payment yet: the admin contacts the buyer, takes
-/// payment manually, issues the gift card (existing gift-cards module) and links it here.
+/// Site: a gift card request from the storefront. The buyer pays online (payment link) or the admin contacts them and
+/// takes payment by hand; the admin then issues the gift card (existing gift-cards module) and it is linked here.
 model GiftCardOrder {
   id             String              @id @default(cuid())
   customerId     String?             @map("customer_id")
@@ -1227,6 +1227,9 @@ model GiftCardOrder {
   status         GiftCardOrderStatus @default(REQUESTED)
   giftCardId     String?             @unique @map("gift_card_id")
   adminNote      String?             @map("admin_note")
+  /// Set when it was paid online (CARD or TABBY). Payment does not issue the card.
+  paidAt         DateTime?           @map("paid_at") @db.Timestamptz(3)
+  paidMethod     String?             @map("paid_method")
   createdAt      DateTime            @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt      DateTime            @updatedAt @map("updated_at") @db.Timestamptz(3)
 
@@ -1368,7 +1371,10 @@ model PaymentLink {
   /// Public, unguessable part of the URL (/pay/<token>).
   token           String            @unique
   /// For an order link: the order's first open visit when the link was made (the payment is split across the order).
-  bookingId       String            @map("booking_id")
+  /// Null for a gift card link.
+  bookingId       String?           @map("booking_id")
+  /// Set = the link pays a gift card request from the site.
+  giftCardOrderId String?           @map("gift_card_order_id")
   /// Set = the link pays the whole order: split oldest visit first when paid.
   orderId         String?           @map("order_id")
   amount          Decimal           @db.Decimal(12, 2)
@@ -1379,10 +1385,12 @@ model PaymentLink {
   paidChargeId    String?           @unique @map("paid_charge_id")
   paymentId       String?           @map("payment_id")
   paidAt          DateTime?         @map("paid_at") @db.Timestamptz(3)
-  createdByUserId String            @map("created_by_user_id")
+  /// Null = made for a guest buying a gift card.
+  createdByUserId String?           @map("created_by_user_id")
   createdAt       DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
 
   @@index([bookingId, status])
+  @@index([giftCardOrderId, status])
   @@index([orderId, status])
   @@index([status, createdAt])
   @@map("payment_links")

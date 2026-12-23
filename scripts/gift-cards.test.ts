@@ -45,16 +45,18 @@ class F7Fake extends FakePrisma {
   bookingAddon: Model;
   payment: Model;
   giftCard: Model;
+  giftCardOrder: Model;
   locks: string[] = [];
   private queue: Promise<unknown> = Promise.resolve();
   constructor() {
     super();
     const model = (t: string, p: string) => (this as unknown as { model: (t: string, p: string) => Model }).model(t, p);
-    Object.assign(this.tables, { booking: [], bookingAddon: [], payment: [], giftCard: [] });
+    Object.assign(this.tables, { booking: [], bookingAddon: [], payment: [], giftCard: [], giftCardOrder: [] });
     this.booking = model('booking', 'bk');
     this.bookingAddon = model('bookingAddon', 'ba');
     this.payment = model('payment', 'pay');
     this.giftCard = model('giftCard', 'gc');
+    this.giftCardOrder = model('giftCardOrder', 'go');
   }
   override async $queryRaw(strings: TemplateStringsArray, ...values: unknown[]) {
     const sql = strings.join('?');
@@ -133,7 +135,11 @@ await check('create: whole SAR 50-5000, default expiry 12 months (Riyadh), only 
   assert.ok(!stored.includes(created.code) && !stored.includes(created.code.replace(/-/g, '')), 'full code never stored or audited');
   assert.ok(!JSON.stringify(w.db.tables.auditLog).includes(row.codeHash), 'hash not in the audit log');
   assert.equal(w.db.tables.auditLog![0]!.action, 'GIFT_CARD_CREATED');
-  const listed = await w.cards.list({}, NOW);
+  w.db.tables.giftCardOrder!.push({ id: 'go1', giftCardId: row.id, senderName: 'سعد', senderPhone: '+966500000001', recipientName: 'منى', recipientPhone: '+966500000002' });
+  const { rows: listed, total } = await w.cards.list({}, NOW);
+  assert.equal(total, 1);
+  assert.deepEqual([listed[0]!.sender?.name, listed[0]!.recipient?.name], ['سعد', 'منى']);
+  for (const [q, n] of [['منى', 1], ['0500000001', 1], [String(row.codeLast4).toLowerCase(), 1], ['لا أحد', 0]] as const) assert.equal((await w.cards.list({ q }, NOW)).total, n, `search ${q}`);
   assert.ok(!('code' in listed[0]!) && !JSON.stringify(listed).includes(row.codeHash), 'list shows last 4 only');
   await rejects(w.cards.create(admin, { amount: 100, expiresOn: '2026-11-24' }, NOW), 'INVALID_DATE_RANGE', 400);
   assert.equal((await w.cards.create(admin, { amount: 100, expiresOn: '2026-11-25' }, NOW)).expiresOn, '2026-11-25', 'today is allowed');
@@ -153,7 +159,7 @@ await check('redeem: full amount credited once to the wallet; card marked redeem
   assert.deepEqual(w.db.locks, ['card', 'user']);
   const a = w.db.tables.auditLog!.find((x) => x.action === 'GIFT_CARD_REDEEMED')!;
   assert.deepEqual([a.entityType, a.entityId, a.actorUserId, a.after], ['GIFT_CARD', created.id, 'cust-alice', { customerId: 'cust-alice', amount: 250, codeLast4: created.codeLast4 }]);
-  assert.equal((await w.cards.list({ status: 'REDEEMED' }, NOW))[0]!.status, 'REDEEMED');
+  assert.equal((await w.cards.list({ status: 'REDEEMED' }, NOW)).rows[0]!.status, 'REDEEMED');
 });
 
 await check('one generic error (400 GIFT_CARD_INVALID, no details) for unknown, malformed, expired, cancelled and already-redeemed codes', async () => {
@@ -179,7 +185,7 @@ await check('expiry: inclusive of the expiry date in Riyadh time', async () => {
   assert.equal((await w.cards.redeem(alice, last.code, new Date('2026-11-25T20:59:59Z'))).creditedAmount, 60, '23:59:59 Riyadh on the last day');
   const late = await w.cards.create(admin, { amount: 60, expiresOn: '2026-11-25' }, NOW);
   await rejects(w.cards.redeem(alice, late.code, new Date('2026-11-25T21:00:00Z')), 'GIFT_CARD_INVALID', 400);
-  assert.equal((await w.cards.list({ status: 'EXPIRED' }, new Date('2026-11-25T21:00:00Z'))).length, 1);
+  assert.equal((await w.cards.list({ status: 'EXPIRED' }, new Date('2026-11-25T21:00:00Z'))).rows.length, 1);
 });
 
 await check('concurrency (simulated serialization): parallel redemptions of one card -> exactly one wallet credit; unique gift_card_id', async () => {

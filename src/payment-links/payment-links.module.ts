@@ -2,9 +2,10 @@ import { Logger, Module } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { isDevelopmentEnv } from '../mail/dev-outbox.provider.js';
 import { CustomerNotificationsModule } from '../notifications/customer-notifications.module.js';
-import { DevGateway, PAYMENT_GATEWAY, TapGateway, type PaymentGateway } from './payment-gateway.js';
-import { DevGatewayController, PaymentLinksController, PaymentWebhooksController, PublicPayController } from './payment-links.controller.js';
+import { DevGateway, PAYMENT_GATEWAY, TABBY_GATEWAY, TapGateway, type PaymentGateway } from './payment-gateway.js';
+import { DevGatewayController, GiftCardOrderPaymentsController, MyOrderPaymentsController, PaymentLinksController, PaymentMethodsController, PaymentWebhooksController, PublicPayController } from './payment-links.controller.js';
 import { PaymentLinksService } from './payment-links.service.js';
+import { TabbyGateway } from './tabby-gateway.js';
 
 /**
  * PAYMENT_GATEWAY:
@@ -34,9 +35,25 @@ export function createPaymentGateway(config: ConfigService): PaymentGateway | nu
   return null;
 }
 
+/** Tabby is on when both TABBY_SECRET_KEY and TABBY_MERCHANT_CODE are set, whatever PAYMENT_GATEWAY is. */
+export function createTabbyGateway(config: ConfigService): PaymentGateway | null {
+  const key = config.get<string>('TABBY_SECRET_KEY')?.trim();
+  const merchant = config.get<string>('TABBY_MERCHANT_CODE')?.trim();
+  if (!key && !merchant) return null;
+  if (!key || !/^sk_/.test(key) || !merchant) {
+    new Logger('PaymentGateway').warn('Tabby is off: it needs a valid TABBY_SECRET_KEY and TABBY_MERCHANT_CODE.');
+    return null;
+  }
+  return new TabbyGateway(key, merchant);
+}
+
 @Module({
   imports: [CustomerNotificationsModule],
-  controllers: [PaymentLinksController, PublicPayController, PaymentWebhooksController, DevGatewayController],
-  providers: [PaymentLinksService, { provide: PAYMENT_GATEWAY, inject: [ConfigService], useFactory: createPaymentGateway }],
+  controllers: [PaymentLinksController, PaymentMethodsController, MyOrderPaymentsController, GiftCardOrderPaymentsController, PublicPayController, PaymentWebhooksController, DevGatewayController],
+  providers: [
+    PaymentLinksService,
+    { provide: PAYMENT_GATEWAY, inject: [ConfigService], useFactory: createPaymentGateway },
+    { provide: TABBY_GATEWAY, inject: [ConfigService], useFactory: createTabbyGateway },
+  ],
 })
 export class PaymentLinksModule {}

@@ -11,7 +11,7 @@ import { isDevelopmentEnv } from '../mail/dev-outbox.provider.js';
 import { branchScope } from '../rbac/access.js';
 import { Permissions } from '../rbac/permissions.decorator.js';
 import { DevGateway, PAYMENT_GATEWAY, type PaymentGateway } from './payment-gateway.js';
-import { ConfirmPaymentDto, CreatePaymentLinkDto, PaymentLinkDto, PaymentLinkQueryDto, PublicPaymentLinkDto } from './payment-links.dto.js';
+import { CheckoutDto, ConfirmPaymentDto, CreatePaymentLinkDto, PaymentLinkDto, PaymentLinkQueryDto, PaymentMethodsDto, PublicPaymentLinkDto } from './payment-links.dto.js';
 import { PaymentLinksService } from './payment-links.service.js';
 
 /** Dashboard: make, list and cancel payment links (payments:confirm to make or cancel, payments:read to list). */
@@ -72,12 +72,15 @@ export class PublicPayController {
     return this.links.publicView(token);
   }
 
-  /** Errors: PAYMENT_LINK_UNAVAILABLE (409), PAYMENT_GATEWAY_NOT_CONFIGURED (503), PAYMENT_GATEWAY_ERROR (502). */
+  /**
+   * Errors: PAYMENT_LINK_UNAVAILABLE (409), PAYMENT_GATEWAY_NOT_CONFIGURED (503), PAYMENT_GATEWAY_ERROR (502).
+   * Tabby only: TABBY_REJECTED / TABBY_AMOUNT_TOO_HIGH / TABBY_AMOUNT_TOO_LOW / TABBY_CONTACT_REQUIRED (409).
+   */
   @Post(':token/checkout')
   @HttpCode(HttpStatus.OK)
   @ApiOkResponse({ description: '{ redirectUrl }: the gateway payment page' })
-  checkout(@Param('token') token: string): Promise<{ redirectUrl: string }> {
-    return this.links.checkout(token);
+  checkout(@Param('token') token: string, @Body() dto?: CheckoutDto): Promise<{ redirectUrl: string }> {
+    return this.links.checkout(token, undefined, dto?.method);
   }
 
   /** After the gateway redirect. Errors: PAYMENT_NOT_COMPLETED (409) when the gateway says it is not paid. */
@@ -86,11 +89,60 @@ export class PublicPayController {
   @ApiOkResponse({ type: PublicPaymentLinkDto })
   @ApiValidationError()
   confirm(@Param('token') token: string, @Body() dto: ConfirmPaymentDto): Promise<PublicPaymentLinkDto> {
-    return this.links.confirmByToken(token, dto.chargeId);
+    return this.links.confirmByToken(token, dto.chargeId, undefined, dto.method);
   }
 }
 
-/** Gateway webhooks. The body is only a hint: the charge is always read back from the gateway. Always 200. */
+/** Which online methods the booking page may offer. */
+@ApiTags('payment-links')
+@Public()
+@Controller('payment-methods')
+export class PaymentMethodsController {
+  constructor(private readonly links: PaymentLinksService) {}
+
+  @Get()
+  @ApiOkResponse({ type: PaymentMethodsDto })
+  get(): PaymentMethodsDto {
+    return { methods: this.links.methods() };
+  }
+}
+
+/** The customer pays her own order online. */
+@ApiTags('payment-links')
+@Roles('CLIENT')
+@ApiAuthErrors()
+@Controller('me/orders')
+export class MyOrderPaymentsController {
+  constructor(private readonly links: PaymentLinksService) {}
+
+  /** Same errors as POST /pay/:token/checkout, and ORDER_NOT_FOUND (404) / ORDER_NOTHING_OUTSTANDING (409). */
+  @Post(':id/pay')
+  @HttpCode(HttpStatus.OK)
+  @ApiOkResponse({ description: '{ redirectUrl }: the payment page' })
+  @ApiNotFoundError('ORDER_NOT_FOUND')
+  pay(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto?: CheckoutDto): Promise<{ redirectUrl: string }> {
+    return this.links.payOwnOrder(user, id, dto?.method);
+  }
+}
+
+/** The buyer (guest or signed in) pays the gift card request just made on the site. */
+@ApiTags('payment-links')
+@Public()
+@Controller('public/gift-card-orders')
+export class GiftCardOrderPaymentsController {
+  constructor(private readonly links: PaymentLinksService) {}
+
+  /** Same errors as POST /pay/:token/checkout, and GIFT_CARD_ORDER_NOT_FOUND (404). */
+  @Post(':id/pay')
+  @HttpCode(HttpStatus.OK)
+  @ApiOkResponse({ description: '{ redirectUrl }: the payment page' })
+  @ApiNotFoundError('GIFT_CARD_ORDER_NOT_FOUND')
+  pay(@Param('id') id: string, @Body() dto?: CheckoutDto): Promise<{ redirectUrl: string }> {
+    return this.links.payGiftOrder(id, dto?.method);
+  }
+}
+
+/** Gateway webhooks. The body is only a hint: the charge is always read back from the gateway. */
 @ApiExcludeController()
 @Public()
 @Controller('webhooks')
@@ -101,6 +153,14 @@ export class PaymentWebhooksController {
   @HttpCode(HttpStatus.OK)
   async tap(@Body() body: { id?: unknown }): Promise<{ ok: true }> {
     if (typeof body?.id === 'string') await this.links.onWebhook(body.id);
+    return { ok: true };
+  }
+
+  /** Not 200 when Tabby could not be read or captured, so that Tabby sends the notice again. */
+  @Post('tabby')
+  @HttpCode(HttpStatus.OK)
+  async tabby(@Body() body: { id?: unknown }): Promise<{ ok: true }> {
+    if (typeof body?.id === 'string') await this.links.onTabbyWebhook(body.id);
     return { ok: true };
   }
 }

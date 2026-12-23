@@ -101,6 +101,8 @@ export class GiftCardOrderDto {
   @ApiProperty({ enum: GiftCardOrderStatus }) status!: GiftCardOrderStatus;
   @ApiProperty({ type: String, nullable: true, description: 'Admin only: the issued gift card' }) giftCardId!: string | null;
   @ApiProperty({ type: String, nullable: true, description: 'Admin only' }) adminNote!: string | null;
+  @ApiProperty({ type: String, nullable: true, description: 'Paid online' }) paidAt!: string | null;
+  @ApiProperty({ type: String, nullable: true, enum: ['CARD', 'TABBY'] }) paidMethod!: string | null;
   @ApiProperty() createdAt!: string;
 }
 

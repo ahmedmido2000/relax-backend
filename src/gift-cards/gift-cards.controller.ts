@@ -1,12 +1,14 @@
-import { Body, Controller, Get, HttpCode, Param, Patch, Post, Query } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Param, Patch, Post, Query, Res } from '@nestjs/common';
 import { ApiConflictResponse, ApiCreatedResponse, ApiOkResponse, ApiProperty, ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
 import { IsIn, IsInt, IsOptional, IsString, Matches, Max, MaxLength, Min, MinLength } from 'class-validator';
 import { CurrentUser, Roles, type AuthUser } from '../auth/auth.decorators.js';
 import { GiftCardRedeemRateLimit } from '../common/rate-limit.js';
 import { ApiAuthErrors, ApiNotFoundError, ApiRateLimitError, ApiValidationError, ErrorResponseDto } from '../common/swagger.js';
+import { PageQueryDto, setTotal } from '../common/paging.js';
 import { Trim } from '../common/validation.js';
+import type { Response } from 'express';
 import type { WalletSummaryDto } from '../wallet/wallet.service.js';
-import { GiftCardsService, type CreatedGiftCardDto, type GiftCardDto, type GiftCardStatus } from './gift-cards.service.js';
+import { GiftCardsService, type CreatedGiftCardDto, type GiftCardDto, type GiftCardListDto, type GiftCardStatus, type GiftCardSummaryDto } from './gift-cards.service.js';
 import { Permissions } from '../rbac/permissions.decorator.js';
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -24,8 +26,9 @@ export class UpdateGiftCardDto {
   @ApiPropertyOptional({ type: String, nullable: true, maxLength: 200 }) @IsOptional() @Trim() @IsString() @MaxLength(200) note?: string | null;
 }
 
-export class GiftCardListQueryDto {
+export class GiftCardListQueryDto extends PageQueryDto {
   @IsOptional() @IsIn(STATUSES) status?: GiftCardStatus;
+  @ApiPropertyOptional({ description: 'Last 4 of the code, or the sender / recipient name or mobile' }) @IsOptional() @Trim() @IsString() @MaxLength(100) q?: string;
 }
 
 export class RedeemGiftCardDto {
@@ -42,10 +45,19 @@ export class GiftCardsController {
 
   @Permissions('gift-cards:read')
   @Get()
-  @ApiOkResponse({ description: 'Newest first, at most 200; optional status filter. Codes are never listed (last 4 only).' })
+  @ApiOkResponse({ description: 'Newest first, paged (X-Total-Count); optional status filter and search. Codes are never listed (last 4 only).' })
   @ApiValidationError()
-  list(@Query() q: GiftCardListQueryDto): Promise<GiftCardDto[]> {
-    return this.cards.list(q);
+  async list(@Query() q: GiftCardListQueryDto, @Res({ passthrough: true }) res: Response): Promise<GiftCardListDto[]> {
+    const { rows, total } = await this.cards.list(q);
+    setTotal(res, total);
+    return rows;
+  }
+
+  @Permissions('gift-cards:read')
+  @Get('summary')
+  @ApiOkResponse({ description: '{ ACTIVE, REDEEMED, EXPIRED, CANCELLED }: { count, amount } each' })
+  summary(): Promise<GiftCardSummaryDto> {
+    return this.cards.summary();
   }
 
   /** Returns the full code ONCE; only its hash is stored. Errors: VALIDATION_FAILED, INVALID_DATE_RANGE (400). */
