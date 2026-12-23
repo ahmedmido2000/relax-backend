@@ -9,6 +9,7 @@ import { Reflector } from '@nestjs/core';
 import { IS_PUBLIC_KEY, ROLES_KEY } from '../src/auth/auth.decorators.js';
 import { appValidationPipe } from '../src/common/validation.js';
 import { CustomerListQueryDto, CustomersController } from '../src/customers/customers.controller.js';
+import { phoneSearchTerm } from '../src/account/dto/account.dto.js';
 import { CustomersService, customerWhere } from '../src/customers/customers.service.js';
 
 let passed = 0;
@@ -121,6 +122,17 @@ await check('read-only: listing never calls a write method', async () => {
   const s = stub();
   await s.service.list({ q: 'a', page: 1, pageSize: 5 });
   assert.deepEqual(s.writes, []);
+});
+
+await check('phone search: a local 05..., 00966..., spaces and Arabic digits all match the stored +9665...', async () => {
+  const stored = '+966500000001';
+  for (const q of ['0500000001', '050 000 0001', '00966500000001', '+966500000001', '966500000001', '500000001', '0500', '0001', '٠٥٠٠٠٠٠٠٠١']) {
+    assert.ok(stored.includes(phoneSearchTerm(q)!), q);
+  }
+  assert.ok(!stored.includes(phoneSearchTerm('0551')!));
+  for (const q of ['Noura', '05', 'a0500', 'qa@example.test']) assert.equal(phoneSearchTerm(q), null);
+  const s = stub([row()]);
+  await s.service.list({ q: '0500000001' });
 });
 
 console.log(`\n${passed} checks passed`);

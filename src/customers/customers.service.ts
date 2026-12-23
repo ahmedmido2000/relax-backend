@@ -2,7 +2,7 @@ import { HttpStatus, Injectable, Optional } from '@nestjs/common';
 import type { Prisma } from '../generated/prisma/client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { AccountService } from '../account/account.service.js';
-import { normalizeSaudiMobile } from '../account/dto/account.dto.js';
+import { normalizeSaudiMobile, phoneSearchTerm } from '../account/dto/account.dto.js';
 import { AuditService } from '../audit/audit.service.js';
 import type { AuthUser } from '../auth/auth.decorators.js';
 import { AppException } from '../common/app.exception.js';
@@ -103,7 +103,7 @@ export function customerWhere(q?: string, status?: CustomerStatusFilter): Prisma
           OR: [
             { name: { contains: term, mode: 'insensitive' } },
             { email: { contains: term, mode: 'insensitive' } },
-            { phone: { contains: term } },
+            { phone: { contains: phoneSearchTerm(term) ?? term } },
           ],
         }
       : {}),

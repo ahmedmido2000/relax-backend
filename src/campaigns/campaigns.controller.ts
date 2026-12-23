@@ -1,7 +1,7 @@
 import { Body, Controller, Get, HttpCode, Param, Post } from '@nestjs/common';
 import { ApiProperty, ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
-import { IsDateString, IsIn, IsOptional, IsString, MaxLength, MinLength, ValidateNested } from 'class-validator';
+import { IsDateString, IsDefined, IsIn, IsOptional, IsString, MaxLength, MinLength, ValidateNested } from 'class-validator';
 import { CurrentUser, Roles, type AuthUser } from '../auth/auth.decorators.js';
 import { ApiAuthErrors, ApiValidationError } from '../common/swagger.js';
 import { Trim } from '../common/validation.js';
@@ -16,7 +16,7 @@ class CampaignAudienceDto {
   @ApiPropertyOptional() @IsOptional() @IsString() serviceId?: string;
 }
 class AudienceBodyDto {
-  @ApiProperty({ type: CampaignAudienceDto }) @ValidateNested() @Type(() => CampaignAudienceDto) audience!: CampaignAudienceDto;
+  @ApiProperty({ type: CampaignAudienceDto }) @IsDefined() @ValidateNested() @Type(() => CampaignAudienceDto) audience!: CampaignAudienceDto;
 }
 class CreateCampaignDto extends AudienceBodyDto {
   @ApiProperty() @Trim() @IsString() @MinLength(2) @MaxLength(80) name!: string;

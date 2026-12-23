@@ -2,6 +2,7 @@ import { HttpStatus, Injectable } from '@nestjs/common';
 import type { AuthUser } from '../auth/auth.decorators.js';
 import { AuditService } from '../audit/audit.service.js';
 import { riyadhToday } from '../automatic-discounts/automatic-discounts.service.js';
+import { phoneSearchTerm } from '../account/dto/account.dto.js';
 import { AppException } from '../common/app.exception.js';
 import { ErrorCode } from '../common/error-codes.js';
 import { moneyToApi } from '../common/money.js';
@@ -125,9 +126,8 @@ export class GiftCardsService {
   private async searchWhere(search?: string): Promise<Prisma.GiftCardWhereInput> {
     const text = search?.trim();
     if (!text) return {};
-    // Mobiles are stored as +9665...: a typed 05... matches without its leading zero.
-    const phone = text.replace(/[\s-]/g, '').replace(/^0/, '');
-    const byPhone = /^\+?\d{3,}$/.test(phone) ? [{ senderPhone: { contains: phone } }, { recipientPhone: { contains: phone } }] : [];
+    const phone = phoneSearchTerm(text);
+    const byPhone = phone ? [{ senderPhone: { contains: phone } }, { recipientPhone: { contains: phone } }] : [];
     const orders = await this.prisma.giftCardOrder.findMany({
       where: { giftCardId: { not: null }, OR: [{ senderName: { contains: text, mode: 'insensitive' } }, { recipientName: { contains: text, mode: 'insensitive' } }, ...byPhone] },
       select: { giftCardId: true },

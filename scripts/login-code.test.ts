@@ -64,12 +64,17 @@ await t('addresses: Saudi mobiles normalize to +9665…, emails lower-case; a mi
 
 const profile = { firstName: 'نورة', lastName: 'العتيبي', email: 'Noura@Example.test', phone: '0551234567' };
 
-await t('sign in without an account is refused (create one first); dashboard accounts get the same answer', async () => {
-  const { prisma, svc } = setup();
-  await assert.rejects(svc.request('PHONE', '0551234567'), (e) => code(e) === 'ACCOUNT_NOT_FOUND');
+await t('sign in without an account: same answer and limits as a real one, nothing sent, no code works; dashboard accounts too', async () => {
+  const { prisma, svc, lastCode } = setup();
+  assert.equal(await svc.request('PHONE', '0551234567'), null);
   await prisma.user.create({ data: { name: 'Admin', email: 'admin@example.test', role: 'ADMIN', active: true } });
-  await assert.rejects(svc.request('EMAIL', 'admin@example.test'), (e) => code(e) === 'ACCOUNT_NOT_FOUND');
-  assert.equal(prisma.codes.length, 0);
+  assert.equal(await svc.request('EMAIL', 'admin@example.test'), null);
+  assert.throws(() => lastCode('admin@example.test'));
+  assert.throws(() => lastCode('+966551234567'));
+  await assert.rejects(svc.verify('PHONE', '0551234567', '1234'), (e) => code(e) === 'AUTH_CODE_INVALID');
+  await assert.rejects(svc.verify('EMAIL', 'nobody@example.test', '1234'), (e) => code(e) === 'AUTH_CODE_INVALID');
+  for (let i = 1; i < LOGIN_CODE_MAX_PER_WINDOW; i++) await svc.request('PHONE', '0551234567');
+  await assert.rejects(svc.request('PHONE', '0551234567'), (e) => code(e) === 'RATE_LIMITED');
 });
 
 await t('create account by phone: saves name, email and mobile; the mobile is verified; the code works once', async () => {
@@ -87,11 +92,20 @@ await t('create account by phone: saves name, email and mobile; the mobile is ve
   await assert.rejects(svc.verify('PHONE', '0551234567', c), (e) => code(e) === 'AUTH_CODE_INVALID');
 });
 
-await t('create account: a taken email or mobile is refused; the code must go to the profile\'s own address', async () => {
-  const { prisma, svc } = setup();
+await t('create account: a taken address is reported only after the code, which is then used up; the code must go to the profile\'s own address', async () => {
+  const { prisma, svc, lastCode } = setup();
   await assert.rejects(svc.request('PHONE', '0559999999', 'ar', new Date(), profile), (e) => code(e) === 'VALIDATION_FAILED');
   await prisma.user.create({ data: { name: 'x', email: 'noura@example.test', role: 'CLIENT', active: true } });
-  await assert.rejects(svc.request('PHONE', '0551234567', 'ar', new Date(), profile), (e) => code(e) === 'EMAIL_TAKEN');
+  await svc.request('PHONE', '0551234567', 'ar', new Date(), profile);
+  const c = lastCode('+966551234567');
+  await assert.rejects(svc.verify('PHONE', '0551234567', c, 'ar', new Date(), profile), (e) => code(e) === 'EMAIL_TAKEN');
+  await assert.rejects(svc.verify('PHONE', '0551234567', c, 'ar', new Date(), { ...profile, email: 'free@example.test' }), (e) => code(e) === 'AUTH_CODE_INVALID');
+  // Her own address already has an account: the code signs her in to it, nothing is created.
+  await svc.request('EMAIL', 'noura@example.test', 'ar', new Date(), profile);
+  const res = await svc.verify('EMAIL', 'noura@example.test', lastCode('noura@example.test'), 'ar', new Date(), profile);
+  assert.equal(res.isNew, false);
+  assert.equal(prisma.users.length, 1);
+  assert.equal(prisma.users[0].name, 'x');
   await assert.rejects(svc.request('EMAIL', 'noura@example.test', 'ar', new Date(), { ...profile, email: 'other@example.test', phone: '0551234567' }), (e) => code(e) === 'VALIDATION_FAILED');
 });
 

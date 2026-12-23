@@ -6,6 +6,16 @@ import { Trim } from '../../common/validation.js';
 export const SAUDI_MOBILE = /^(?:\+966|00966|0)?5\d{8}$/;
 export const normalizeSaudiMobile = (v: string): string => `+966${v.replace(/\D/g, '').slice(-9)}`;
 
+/**
+ * A search text as it can appear inside a stored +9665... mobile: spaces, dashes and the leading 0 (or 00) are dropped,
+ * Arabic digits become Latin. Null when the text is not a (part of a) number.
+ */
+export function phoneSearchTerm(text: string): string | null {
+  const latin = text.replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x0660)).replace(/[\s-]/g, '');
+  if (!/^\+?\d{3,}$/.test(latin)) return null;
+  return latin.replace(/^00?/, '');
+}
+
 /** PATCH /me/profile. Email changes are not offered here (they need a new verification flow). */
 export class UpdateProfileDto {
   @ApiPropertyOptional({ example: 'نورة العتيبي' })

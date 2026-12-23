@@ -70,7 +70,7 @@ export const DEFAULT_TEMPLATES: Record<TemplateKey, TemplateText> = {
   },
   BOOKING_CREATED: {
     titleAr: 'تم استلام حجزك',
-    bodyAr: `استلمنا حجزك: ${WHEN_AR}. طلبك بانتظار تأكيد الفريق، وسنتواصل معك لو احتجنا نعدّل الموعد.`,
+    bodyAr: `استلمنا حجزك: ${WHEN_AR}. طلبك بانتظار تأكيد الفريق، وسنتواصل معك إن احتجنا إلى تعديل الموعد.`,
     titleEn: 'We received your booking',
     bodyEn: `We received your booking: ${WHEN_EN}. It's awaiting confirmation from our team, and we'll contact you if the time needs to change.`,
   },

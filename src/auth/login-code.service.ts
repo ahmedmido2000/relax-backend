@@ -61,13 +61,15 @@ export class LoginCodeService {
    */
   async request(channel: LoginChannel, value: string, locale: Locale = 'ar', now: Date = new Date(), profile?: CodeSignUpProfileDto): Promise<string | null> {
     const target = loginTarget(channel, value);
-    await this.checkPurpose(channel, target, profile);
+    const deliverable = await this.canReceiveCode(channel, target, profile);
     const recent = await this.prisma.loginCode.count({ where: { target, createdAt: { gt: new Date(now.getTime() - LOGIN_CODE_WINDOW_MS) } } });
     if (recent >= LOGIN_CODE_MAX_PER_WINDOW) throw new AppException(ErrorCode.RATE_LIMITED, HttpStatus.TOO_MANY_REQUESTS);
 
     const code = String(randomInt(0, 10_000)).padStart(4, '0');
     const expiresAt = new Date(now.getTime() + LOGIN_CODE_TTL_MS);
     await this.prisma.loginCode.create({ data: { channel, target, codeHash: this.hash(target, code), expiresAt } });
+    // No account: the answer (and the limits above) are the same, but nothing is sent.
+    if (!deliverable) return null;
     await this.deliver(channel, target, code, expiresAt, locale);
     return this.mail instanceof DevOutboxMailProvider ? code : null;
   }
@@ -100,27 +102,26 @@ export class LoginCodeService {
   }
 
   /**
-   * Sign in (no profile): a customer account must already use this address; dashboard accounts get the same answer.
-   * Create account (profile): the address must be the profile's own email or mobile, and neither may be taken.
+   * Never tells the caller whether an address has an account. Sign in: only a customer's own address gets a code.
+   * Create account: the code goes to the profile's own address, and a taken one is reported only after it is verified.
    */
-  private async checkPurpose(channel: LoginChannel, target: string, profile?: CodeSignUpProfileDto): Promise<void> {
-    if (!profile) {
-      const owner = await this.prisma.user.findFirst({ where: channel === 'EMAIL' ? { email: target } : { phone: target }, select: { role: true } });
-      if (!owner || owner.role !== 'CLIENT') throw new AppException(ErrorCode.ACCOUNT_NOT_FOUND, HttpStatus.NOT_FOUND);
-      return;
+  private async canReceiveCode(channel: LoginChannel, target: string, profile?: CodeSignUpProfileDto): Promise<boolean> {
+    if (profile) {
+      this.checkProfileAddress(channel, target, profile);
+      return true;
     }
-    const email = loginTarget('EMAIL', profile.email);
-    const phone = loginTarget('PHONE', profile.phone);
-    if ((channel === 'EMAIL' ? email : phone) !== target) {
-      throw new AppException(ErrorCode.VALIDATION_FAILED, HttpStatus.BAD_REQUEST, { fields: [{ field: 'value', errors: ['mismatch'] }] });
-    }
-    if (await this.prisma.user.findFirst({ where: { email }, select: { id: true } })) throw new AppException(ErrorCode.EMAIL_TAKEN, HttpStatus.CONFLICT);
-    if (await this.prisma.user.findFirst({ where: { phone }, select: { id: true } })) throw new AppException(ErrorCode.PHONE_TAKEN, HttpStatus.CONFLICT);
+    const owner = await this.prisma.user.findFirst({ where: channel === 'EMAIL' ? { email: target } : { phone: target }, select: { role: true } });
+    return owner?.role === 'CLIENT';
+  }
+
+  private checkProfileAddress(channel: LoginChannel, target: string, profile: CodeSignUpProfileDto): void {
+    const own = channel === 'EMAIL' ? loginTarget('EMAIL', profile.email) : loginTarget('PHONE', profile.phone);
+    if (own !== target) throw new AppException(ErrorCode.VALIDATION_FAILED, HttpStatus.BAD_REQUEST, { fields: [{ field: 'value', errors: ['mismatch'] }] });
   }
 
   async verify(channel: LoginChannel, value: string, code: string, locale: Locale = 'ar', now: Date = new Date(), profile?: CodeSignUpProfileDto): Promise<LoginResponseDto & { isNew: boolean }> {
     const target = loginTarget(channel, value);
-    await this.checkPurpose(channel, target, profile);
+    if (profile) this.checkProfileAddress(channel, target, profile);
     const latest = await this.prisma.loginCode.findFirst({ where: { target, channel }, orderBy: { createdAt: 'desc' } });
     if (!latest || latest.usedAt || latest.expiresAt <= now || latest.attempts >= LOGIN_CODE_MAX_ATTEMPTS) throw invalidCode();
     const expected = Buffer.from(latest.codeHash, 'hex');
@@ -130,21 +131,29 @@ export class LoginCodeService {
       throw invalidCode();
     }
 
+    // Used up before anything else is checked, so one code never answers more than one question about other accounts.
+    const used = await this.prisma.loginCode.updateMany({ where: { id: latest.id, usedAt: null }, data: { usedAt: now } });
+    if (used.count !== 1) throw invalidCode();
+
     const result = await this.prisma.$transaction(async (tx) => {
-      const used = await tx.loginCode.updateMany({ where: { id: latest.id, usedAt: null }, data: { usedAt: now } });
-      if (used.count !== 1) throw invalidCode();
-      if (profile) {
+      let user = await tx.user.findFirst({ where: channel === 'EMAIL' ? { email: target } : { phone: target } });
+      if (profile && !user) {
+        const email = loginTarget('EMAIL', profile.email);
+        const phone = loginTarget('PHONE', profile.phone);
+        // The proven address is free; the other one may belong to someone else.
+        if (channel === 'PHONE' && (await tx.user.findFirst({ where: { email }, select: { id: true } }))) throw new AppException(ErrorCode.EMAIL_TAKEN, HttpStatus.CONFLICT);
+        if (channel === 'EMAIL' && (await tx.user.findFirst({ where: { phone }, select: { id: true } }))) throw new AppException(ErrorCode.PHONE_TAKEN, HttpStatus.CONFLICT);
         // Create account: the code proves the channel's address; the other one is saved unverified.
         const verified = channel === 'EMAIL' ? { emailVerifiedAt: now } : { phoneVerifiedAt: now };
-        const user = await tx.user.create({ data: {
+        const created = await tx.user.create({ data: {
           name: `${profile.firstName.trim()} ${profile.lastName.trim()}`, role: 'CLIENT', active: true, locale, lastLoginAt: now,
-          email: loginTarget('EMAIL', profile.email), phone: loginTarget('PHONE', profile.phone), ...verified,
+          email, phone, ...verified,
         } });
-        await this.audit.record(tx, { actorUserId: user.id, action: 'CUSTOMER_REGISTERED', entityType: 'USER', entityId: user.id, after: { via: `${channel}_CODE` } });
-        return { user, isNew: true };
+        await this.audit.record(tx, { actorUserId: created.id, action: 'CUSTOMER_REGISTERED', entityType: 'USER', entityId: created.id, after: { via: `${channel}_CODE` } });
+        return { user: created, isNew: true };
       }
-      let user = await tx.user.findFirst({ where: channel === 'EMAIL' ? { email: target } : { phone: target } });
-      if (!user || user.role !== 'CLIENT') throw new AppException(ErrorCode.ACCOUNT_NOT_FOUND, HttpStatus.NOT_FOUND);
+      // Creating an account with an address she already uses signs her in to that account (the code proved it is hers).
+      if (!user || user.role !== 'CLIENT') throw invalidCode();
       if (!user.active) throw new AppException(ErrorCode.AUTH_ACCOUNT_DISABLED, HttpStatus.FORBIDDEN);
       const verified = channel === 'EMAIL' ? { emailVerifiedAt: user.emailVerifiedAt ?? now } : { phoneVerifiedAt: user.phoneVerifiedAt ?? now };
       user = await tx.user.update({ where: { id: user.id }, data: { lastLoginAt: now, locale, ...verified } });

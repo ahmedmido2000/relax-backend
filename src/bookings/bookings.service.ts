@@ -17,7 +17,7 @@ import { moneyFromApi, moneyToApi } from '../common/money.js';
 import { refundAmount, refundCancelledBooking } from './refund.js';
 import { Prisma, type Booking, type BookingAddon } from '../generated/prisma/client.js';
 import type { BookingSource, BookingStatus } from '../generated/prisma/enums.js';
-import { normalizeSaudiMobile } from '../account/dto/account.dto.js';
+import { normalizeSaudiMobile, phoneSearchTerm } from '../account/dto/account.dto.js';
 import { BookingSettingsService } from './booking-settings.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { calculateOrderPricing, type AutomaticDiscountDefinition, type PricingBreakdown } from '../pricing/pricing-engine.js';
@@ -561,7 +561,7 @@ export class BookingsService {
         ...(query.stageId === 'none' ? { stageId: null } : query.stageId ? { stageId: query.stageId } : {}),
         ...(query.kind === 'PACKAGE' ? { packageId: { not: null } } : query.kind === 'SERVICE' ? { packageId: null } : {}),
         ...(term
-          ? { customer: { OR: [{ name: { contains: term, mode: 'insensitive' } }, { email: { contains: term, mode: 'insensitive' } }, { phone: { contains: term } }] } }
+          ? { customer: { OR: [{ name: { contains: term, mode: 'insensitive' } }, { email: { contains: term, mode: 'insensitive' } }, { phone: { contains: phoneSearchTerm(term) ?? term } }] } }
           : {}),
     };
   }
