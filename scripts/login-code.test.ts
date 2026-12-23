@@ -151,4 +151,26 @@ await t('too many requests for one address are limited', async () => {
   await assert.rejects(svc.request('PHONE', '0551234567'), (e) => code(e) === 'RATE_LIMITED');
 });
 
+await t('email code greets the customer by name; phone codes go by SMS only when it is configured, and channels() says so', async () => {
+  const prisma = fakePrisma();
+  const mails: any[] = []; const sms: any[] = []; let smsReady = false;
+  const mail = { configured: true, send: async () => undefined, sendNotification: async (m: unknown) => void mails.push(m) } as any;
+  const messaging = { isConfigured: () => smsReady, send: async (m: unknown) => { sms.push(m); return 'SENT'; } } as any;
+  const svc = new LoginCodeService(prisma, { getOrThrow: () => 'secret' } as any, {} as any, {} as any, mail, messaging);
+  await prisma.user.create({ data: { name: 'أحمد', email: 'ahmed@example.test', phone: '+966551234567', role: 'CLIENT', active: true } });
+  await svc.request('EMAIL', 'ahmed@example.test');
+  assert.equal(mails[0].recipientName, 'أحمد');
+  assert.match(mails[0].code, /^\d{4}$/);
+  await svc.request('EMAIL', profile.email, 'ar', new Date(), profile);
+  assert.equal(mails[1].recipientName, 'نورة');
+  assert.deepEqual(svc.channels(), { email: true, phone: false });
+  assert.equal(await svc.request('PHONE', '0551234567'), null);
+  assert.equal(sms.length, 0);
+  smsReady = true;
+  assert.deepEqual(svc.channels(), { email: true, phone: true });
+  assert.equal(await svc.request('PHONE', '0551234567'), null, 'the code is never returned outside the dev outbox');
+  assert.equal(sms[0].to, '+966551234567');
+  assert.match(sms[0].text, /\d{4}/);
+});
+
 console.log(`\n${passed} passed`);

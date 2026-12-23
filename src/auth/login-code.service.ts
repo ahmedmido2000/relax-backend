@@ -1,5 +1,5 @@
 import { createHmac, randomInt, timingSafeEqual } from 'node:crypto';
-import { HttpStatus, Inject, Injectable, Logger } from '@nestjs/common';
+import { HttpStatus, Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { AppException } from '../common/app.exception.js';
 import { ErrorCode } from '../common/error-codes.js';
@@ -9,6 +9,7 @@ import { MAIL_PROVIDER, type MailProvider } from '../mail/mail.provider.js';
 import { DevOutboxMailProvider } from '../mail/dev-outbox.provider.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { AuditService } from '../audit/audit.service.js';
+import { MessagingService } from '../messaging/messaging.service.js';
 import { AuthService } from './auth.service.js';
 import type { LoginResponseDto } from './dto/auth-user.dto.js';
 import type { CodeSignUpProfileDto } from './dto/customer-auth.dto.js';
@@ -36,8 +37,8 @@ const invalidCode = () => new AppException(ErrorCode.AUTH_CODE_INVALID, HttpStat
  * code also marks that email / mobile as verified.
  * - Codes are stored as an HMAC (JWT_SECRET as key), never in clear; 5 minutes, 5 wrong attempts, newest code only.
  * - request() always answers the same way, whatever the account state; nothing logs the address or the code.
- * - Email codes go through the mail provider. Phone codes need an SMS provider, which is not configured yet: they are
- *   only captured by the local dev outbox (development) and otherwise not delivered (a warning is logged).
+ * - Email codes go through the mail provider, phone codes through SMS. Without SMS keys a phone code is not delivered
+ *   (a warning is logged) and channels() tells the site to open on email; the local dev outbox captures both.
  */
 @Injectable()
 export class LoginCodeService {
@@ -49,7 +50,14 @@ export class LoginCodeService {
     private readonly auth: AuthService,
     private readonly audit: AuditService,
     @Inject(MAIL_PROVIDER) private readonly mail: MailProvider,
+    @Optional() private readonly messaging?: MessagingService,
   ) {}
+
+  /** Which channels can deliver a code right now, so the site opens on one that works. */
+  channels(): { email: boolean; phone: boolean } {
+    const dev = this.mail instanceof DevOutboxMailProvider;
+    return { email: this.mail.configured, phone: dev || Boolean(this.messaging?.isConfigured('SMS')) };
+  }
 
   private hash(target: string, code: string): string {
     return createHmac('sha256', this.config.getOrThrow<string>('JWT_SECRET')).update(`login-code|${target}|${code}`).digest('hex');
@@ -61,7 +69,7 @@ export class LoginCodeService {
    */
   async request(channel: LoginChannel, value: string, locale: Locale = 'ar', now: Date = new Date(), profile?: CodeSignUpProfileDto): Promise<string | null> {
     const target = loginTarget(channel, value);
-    const deliverable = await this.canReceiveCode(channel, target, profile);
+    const name = await this.receiverName(channel, target, profile);
     const recent = await this.prisma.loginCode.count({ where: { target, createdAt: { gt: new Date(now.getTime() - LOGIN_CODE_WINDOW_MS) } } });
     if (recent >= LOGIN_CODE_MAX_PER_WINDOW) throw new AppException(ErrorCode.RATE_LIMITED, HttpStatus.TOO_MANY_REQUESTS);
 
@@ -69,31 +77,37 @@ export class LoginCodeService {
     const expiresAt = new Date(now.getTime() + LOGIN_CODE_TTL_MS);
     await this.prisma.loginCode.create({ data: { channel, target, codeHash: this.hash(target, code), expiresAt } });
     // No account: the answer (and the limits above) are the same, but nothing is sent.
-    if (!deliverable) return null;
-    await this.deliver(channel, target, code, expiresAt, locale);
+    if (name === null) return null;
+    await this.deliver(channel, target, code, expiresAt, locale, name);
     return this.mail instanceof DevOutboxMailProvider ? code : null;
   }
 
-  private async deliver(channel: LoginChannel, target: string, code: string, expiresAt: Date, locale: Locale): Promise<void> {
+  private async deliver(channel: LoginChannel, target: string, code: string, expiresAt: Date, locale: Locale, name: string): Promise<void> {
     try {
       if (this.mail instanceof DevOutboxMailProvider) {
         this.mail.captureCode(target, code, expiresAt);
         return;
       }
+      const en = locale === 'en';
       if (channel === 'PHONE') {
-        this.logger.warn('SMS delivery is not configured; a sign-in code for a mobile number was not sent.');
+        if (!this.messaging?.isConfigured('SMS')) {
+          this.logger.warn('SMS delivery is not configured; a sign-in code for a mobile number was not sent.');
+          return;
+        }
+        const text = en ? `Your Let's Relax sign-in code is ${code}. Valid for 5 minutes.` : `رمز الدخول إلى ليتس ريلاكس: ${code}. صالح لمدة 5 دقائق.`;
+        await this.messaging.send({ channel: 'SMS', to: target, text, kind: 'LOGIN_CODE' });
         return;
       }
       if (!this.mail.sendNotification) return;
-      const en = locale === 'en';
       await this.mail.sendNotification({
         kind: 'LOGIN_CODE',
         to: target,
-        recipientName: en ? 'there' : 'عميلتنا',
+        recipientName: name,
         subject: en ? `Your sign-in code: ${code} - Let's Relax` : `رمز الدخول: ${code} - ليتس ريلاكس`,
         lines: en
-          ? [`Your Let's Relax sign-in code is ${code}.`, 'It is valid for 5 minutes. If you did not ask for it, ignore this email.']
-          : [`رمز الدخول إلى ليتس ريلاكس هو ${code}.`, 'صالح لمدة 5 دقائق. إن لم تطلب هذا الرمز فتجاهل الرسالة.'],
+          ? ["Your Let's Relax sign-in code:", 'It is valid for 5 minutes. If you did not ask for it, ignore this email.']
+          : ['رمز الدخول إلى ليتس ريلاكس:', 'صالح لمدة 5 دقائق. إن لم تطلب هذا الرمز فتجاهل الرسالة.'],
+        code,
         locale,
       });
     } catch {
@@ -102,16 +116,16 @@ export class LoginCodeService {
   }
 
   /**
-   * Never tells the caller whether an address has an account. Sign in: only a customer's own address gets a code.
+   * The name to greet (may be empty), or null when no code may be sent. Never tells the caller whether an address has an account. Sign in: only a customer's own address gets a code.
    * Create account: the code goes to the profile's own address, and a taken one is reported only after it is verified.
    */
-  private async canReceiveCode(channel: LoginChannel, target: string, profile?: CodeSignUpProfileDto): Promise<boolean> {
+  private async receiverName(channel: LoginChannel, target: string, profile?: CodeSignUpProfileDto): Promise<string | null> {
     if (profile) {
       this.checkProfileAddress(channel, target, profile);
-      return true;
+      return profile.firstName.trim();
     }
-    const owner = await this.prisma.user.findFirst({ where: channel === 'EMAIL' ? { email: target } : { phone: target }, select: { role: true } });
-    return owner?.role === 'CLIENT';
+    const owner = await this.prisma.user.findFirst({ where: channel === 'EMAIL' ? { email: target } : { phone: target }, select: { role: true, name: true } });
+    return owner?.role === 'CLIENT' ? owner.name.trim() : null;
   }
 
   private checkProfileAddress(channel: LoginChannel, target: string, profile: CodeSignUpProfileDto): void {

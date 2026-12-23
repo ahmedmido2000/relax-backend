@@ -27,6 +27,8 @@ export interface NotificationEmail {
   recipientName: string;
   subject: string;
   lines: string[];
+  /** Shown large on its own line (the sign-in code). */
+  code?: string;
   /** Customer language; Arabic when missing. */
   locale?: 'ar' | 'en';
 }

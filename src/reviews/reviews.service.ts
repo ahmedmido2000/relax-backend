@@ -136,7 +136,7 @@ export class ReviewsService {
         if (staff?.userId) {
           await tx.notification.create({ data: {
             userId: staff.userId, type: 'STAFF_REVIEW_PUBLISHED',
-            titleAr: 'تقييم جديد لك', bodyAr: `عميلة قيّمت جلستها بـ ${current.rating} من 5.`, data: { reviewId: id },
+            titleAr: 'تقييم جديد لك', bodyAr: `قيّم أحد العملاء جلسته بـ ${current.rating} من 5.`, data: { reviewId: id },
           } });
         }
       }

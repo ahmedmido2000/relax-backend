@@ -40,8 +40,8 @@ export const TEMPLATE_EVENTS: readonly TemplateMeta[] = [
   { key: 'BOOKING_CANCELLED', labelAr: 'إلغاء الحجز', labelEn: 'Booking cancelled', placeholders: [...BOOKING, '{fee_note}'] },
   { key: 'BOOKING_EXPIRED', labelAr: 'إلغاء تلقائي لحجز غير مؤكد', labelEn: 'Unconfirmed booking cancelled', placeholders: BOOKING },
   { key: 'PAYMENT_CONFIRMED', labelAr: 'تأكيد الدفعة', labelEn: 'Payment confirmed', placeholders: [...BOOKING, '{amount}'] },
-  { key: 'GIFT_CARD_RECEIVED', labelAr: 'وصول هدية (لصاحبة الهدية)', labelEn: 'Gift received (recipient)', placeholders: ['{recipient}', '{sender}', '{amount}', '{code}', '{expires}', '{message_note}'] },
-  { key: 'GIFT_CARD_SENT', labelAr: 'إرسال الهدية (لمن طلبتها)', labelEn: 'Gift sent (buyer)', placeholders: ['{recipient}', '{sender}', '{amount}', '{code_last4}', '{expires}'] },
+  { key: 'GIFT_CARD_RECEIVED', labelAr: 'وصول هدية (للمُهدى إليه)', labelEn: 'Gift received (recipient)', placeholders: ['{recipient}', '{sender}', '{amount}', '{code}', '{expires}', '{message_note}'] },
+  { key: 'GIFT_CARD_SENT', labelAr: 'إرسال الهدية (لمُرسل الهدية)', labelEn: 'Gift sent (buyer)', placeholders: ['{recipient}', '{sender}', '{amount}', '{code_last4}', '{expires}'] },
   { key: 'PAYMENT_REJECTED', labelAr: 'رفض الدفعة', labelEn: 'Payment rejected', placeholders: [...BOOKING, '{amount}', '{reason_note}'] },
 ];
 
@@ -58,7 +58,7 @@ const WHEN_EN = '{service} on {date} at {time}';
 export const DEFAULT_TEMPLATES: Record<TemplateKey, TemplateText> = {
   GIFT_CARD_RECEIVED: {
     titleAr: 'وصلتك هدية من {sender}',
-    bodyAr: 'أهلاً {recipient}، {sender} أهدتك بطاقة هدية من ليتس ريلاكس بقيمة {amount}.{message_note} كود البطاقة: {code} (صالح حتى {expires}). استخدميه عند الدفع في حجزك القادم.',
+    bodyAr: 'أهلاً {recipient}، وصلتك من {sender} بطاقة هدية من ليتس ريلاكس بقيمة {amount}.{message_note} كود البطاقة: {code} (صالح حتى {expires}). استخدمه عند الدفع في حجزك القادم.',
     titleEn: 'You received a gift from {sender}',
     bodyEn: 'Hi {recipient}, {sender} sent you a Let\'s Relax gift card worth {amount}.{message_note} Gift card code: {code} (valid until {expires}). Use it at checkout on your next booking.',
   },

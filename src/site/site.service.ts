@@ -31,8 +31,8 @@ import {
 /** Admin in-app notices (Arabic text stored, like the existing admin notifications). */
 const ADMIN_NOTICES = {
   CONTACT_MESSAGE_RECEIVED: { titleAr: 'رسالة تواصل جديدة', bodyAr: 'وصلت رسالة جديدة من نموذج تواصل معنا في الموقع.' },
-  COMPLAINT_RECEIVED: { titleAr: 'شكوى جديدة', bodyAr: 'وصلت شكوى جديدة من عميلة تحتاج متابعة.' },
-  CONTACT_FOLLOWUP_RECEIVED: { titleAr: 'رد جديد من عميلة', bodyAr: 'عميلة ردّت على محادثة في صندوق الوارد.' },
+  COMPLAINT_RECEIVED: { titleAr: 'شكوى جديدة', bodyAr: 'وصلت شكوى جديدة من عميل تحتاج إلى متابعة.' },
+  CONTACT_FOLLOWUP_RECEIVED: { titleAr: 'رد جديد من عميل', bodyAr: 'ردّ عميل على محادثة في صندوق الوارد.' },
   GIFT_CARD_ORDER_RECEIVED: { titleAr: 'طلب بطاقة إهداء جديد', bodyAr: 'وصل طلب بطاقة إهداء جديد من الموقع، ولم يُدفع بعد.' },
 } as const;
 
@@ -153,7 +153,7 @@ export class SiteService {
         await this.mail.sendNotification({
           kind: 'CONTACT_REPLY', to: existing.email, recipientName: existing.name,
           subject: existing.kind === 'COMPLAINT' ? 'رد ليتس ريلاكس على شكواك' : 'رد ليتس ريلاكس على رسالتك',
-          lines: [`أهلاً ${existing.name}،`, text, existing.subject ? `بخصوص: ${existing.subject}` : ''].filter(Boolean),
+          lines: [text, existing.subject ? `بخصوص: ${existing.subject}` : ''].filter(Boolean),
         });
       } catch (err) {
         this.logger.warn(`contact reply email failed: ${(err as Error).message}`);

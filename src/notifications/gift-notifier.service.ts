@@ -56,8 +56,8 @@ export class GiftNotifier {
     const whatsapp = t?.whatsappEnabled ?? true;
     const d = DEFAULT_TEMPLATES[kind];
     const common = { recipient: g.recipientName, sender: g.senderName, code: g.code, code_last4: g.codeLast4, expires: g.expiresOn };
-    const ar = { ...common, amount: amountAr(g.amount), message_note: g.message ? ` رسالتها: "${g.message}"` : '' };
-    const en = { ...common, amount: amountEn(g.amount), message_note: g.message ? ` Her message: "${g.message}"` : '' };
+    const ar = { ...common, amount: amountAr(g.amount), message_note: g.message ? ` رسالة الإهداء: "${g.message}"` : '' };
+    const en = { ...common, amount: amountEn(g.amount), message_note: g.message ? ` Message: "${g.message}"` : '' };
     return {
       whatsapp,
       titleAr: fillTemplate(t?.titleAr || d.titleAr, ar), bodyAr: fillTemplate(t?.bodyAr || d.bodyAr, ar),

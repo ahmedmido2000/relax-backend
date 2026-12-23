@@ -59,6 +59,14 @@ export class AuthController {
     return devCode ? { accepted: true, devCode } : { accepted: true };
   }
 
+  /** Which code channels work right now (SMS needs the provider's keys), so the site opens on one that delivers. */
+  @Public()
+  @Get('code/channels')
+  @ApiOkResponse({ schema: { example: { email: true, phone: false } } })
+  codeChannels(): { email: boolean; phone: boolean } {
+    return this.codes.channels();
+  }
+
   /** Checks the code and signs in (a first sign-in creates the customer account; `isNew` tells the site to ask for a name). */
   @Public()
   @LoginRateLimit()

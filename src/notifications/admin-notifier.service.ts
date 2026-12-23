@@ -96,8 +96,8 @@ export class AdminNotifier {
       if (!booking) return;
       const base = this.config.get<string>('MAIL_LINK_BASE_URL');
       const lines = [
-        'عميلة سجّلت دفعة وهي بانتظار مراجعتك.',
-        `العميلة: ${booking.customer.name}${booking.customer.phone ? ` (${booking.customer.phone})` : ''}`,
+        'سجّل عميل دفعة وهي بانتظار مراجعتك.',
+        `العميل: ${booking.customer.name}${booking.customer.phone ? ` (${booking.customer.phone})` : ''}`,
         `المبلغ: ${a.amount} ر.س (${METHOD_AR[a.method]})`,
         ...(a.reference ? [`المرجع: ${a.reference}`] : []),
         `الحجز: ${booking.serviceNameAr} يوم ${booking.date.toISOString().slice(0, 10)} الساعة ${booking.startTime}`,
@@ -143,12 +143,12 @@ export class AdminNotifier {
       const base = this.config.get<string>('MAIL_LINK_BASE_URL');
       const lines = [
         'وصل حجز جديد من الموقع وهو بانتظار التأكيد.',
-        `العميلة: ${booking.customer.name}${booking.customer.phone ? ` (${booking.customer.phone})` : ''}`,
+        `العميل: ${booking.customer.name}${booking.customer.phone ? ` (${booking.customer.phone})` : ''}`,
         `الخدمة: ${alert.serviceNameAr}`,
         `الموعد: ${alert.date} الساعة ${alert.startTime}`,
         `الفرع: ${booking.branch.nameAr}`,
         `الإجمالي: ${Number(booking.totalPayable)} ر.س`,
-        ...(booking.customerNotes ? [`ملاحظات العميلة: ${booking.customerNotes}`] : []),
+        ...(booking.customerNotes ? [`ملاحظات العميل: ${booking.customerNotes}`] : []),
         ...(base ? [`للمراجعة: ${base.replace(/\/+$/, '')}/admin/bookings`] : []),
       ];
       const { titleAr } = this.message(alert);

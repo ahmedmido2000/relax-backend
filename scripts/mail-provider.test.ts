@@ -83,6 +83,18 @@ await check('render: link with URI-encoded token when MAIL_LINK_BASE_URL is set;
   assert.ok(codeOnly.html.includes(TOKEN) && !codeOnly.html.includes('href='));
 });
 
+await check('notification: logo and button from our own site only, code shown, text escaped, no name leaves a plain greeting', async () => {
+  const f = mockFetch({ ok: true, status: 200 });
+  const p = new ResendMailProvider({ apiKey: API_KEY, from: FROM, linkBaseUrl: 'https://relax.example.test' }, f.impl);
+  await p.sendNotification({ kind: 'X', to: 'a@example.com', recipientName: '', subject: 's', code: '1234', lines: ['<i>hi</i>', 'قيّم: https://relax.example.test/client/bookings?review=1', 'see https://evil.example/x', 'https://relax.example.test.evil.example/x'] });
+  const { html, text } = JSON.parse(String(f.calls[0]!.init.body)) as { html: string; text: string };
+  assert.ok(html.includes('https://relax.example.test/images/logo-full.png'));
+  assert.deepEqual([...html.matchAll(/href="([^"]*)"/g)].map((m) => m[1]), ['https://relax.example.test/client/bookings?review=1']);
+  assert.ok(html.includes('>1234</p>') && html.includes('&lt;i&gt;') && !html.includes('<i>'));
+  assert.ok(html.includes('>مرحباً،<'));
+  assert.ok(text.includes('1234') && text.includes('review=1'));
+});
+
 await check('failures: HTTP error and network error reject with a message free of key, token, address and name', async () => {
   for (const result of [{ ok: false, status: 422 }, { ok: false, status: 500 }, new Error(`boom ${API_KEY}`)]) {
     const provider = new ResendMailProvider({ apiKey: API_KEY, from: FROM }, mockFetch(result).impl);
@@ -185,7 +197,7 @@ await check('render: English customers get an English LTR email with /en links',
   const f = mockFetch({ ok: true, status: 200 });
   await new ResendMailProvider({ apiKey: API_KEY, from: FROM }, f.impl).sendNotification({ kind: 'BOOKING_CONFIRMED', to: 'a@b.test', recipientName: 'Sara', subject: 's', lines: ['x'], locale: 'en' });
   const body = JSON.parse(String(f.calls[0]!.init.body)) as { html: string; text: string };
-  assert.ok(body.html.startsWith('<div dir="ltr" lang="en"><p>Hello Sara,</p>'));
+  assert.ok(body.html.startsWith('<div dir="ltr" lang="en">') && body.html.includes('>Hello Sara,</p>'));
 });
 
 console.log(`\n${passed} checks passed`);
