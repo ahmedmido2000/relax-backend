@@ -1,7 +1,9 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
-import { IsIn, IsInt, IsNumber, IsOptional, IsString, Max, MaxLength, Min } from 'class-validator';
+import { IsEmail, IsIn, IsInt, IsNumber, IsOptional, IsString, Matches, Max, MaxLength, Min } from 'class-validator';
+import { SAUDI_MOBILE } from '../account/dto/account.dto.js';
 import { PageQueryDto } from '../common/paging.js';
+import { ASCII_EMAIL, NormalizeEmail, Trim } from '../common/validation.js';
 
 export class CreatePaymentLinkDto {
   /** One of bookingId / orderId. */
@@ -24,6 +26,16 @@ export type PayMethod = 'CARD' | 'TABBY';
 export class CheckoutDto {
   /** Default CARD. */
   @ApiPropertyOptional({ enum: ['CARD', 'TABBY'] }) @IsOptional() @IsIn(['CARD', 'TABBY']) method?: PayMethod;
+}
+
+/** Contact details the payer types because Tabby needs them and the account lacks them. Used for this payment only. */
+export type PayContact = { email?: string; phone?: string };
+
+export class StartPaymentDto extends CheckoutDto {
+  @ApiPropertyOptional({ example: 'noura@example.com', description: 'Tabby only: used when the account has no email, never saved to it' })
+  @IsOptional() @NormalizeEmail() @IsEmail() @Matches(ASCII_EMAIL) @MaxLength(200) email?: string;
+  @ApiPropertyOptional({ example: '0551234567', description: 'Tabby only: used when the account has no mobile, never saved to it' })
+  @IsOptional() @Trim() @Matches(SAUDI_MOBILE) phone?: string;
 }
 
 export class PaymentMethodsDto {

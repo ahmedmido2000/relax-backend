@@ -115,7 +115,7 @@ export const ErrorCode = {
   TABBY_REJECTED: 'TABBY_REJECTED',
   TABBY_AMOUNT_TOO_HIGH: 'TABBY_AMOUNT_TOO_HIGH',
   TABBY_AMOUNT_TOO_LOW: 'TABBY_AMOUNT_TOO_LOW',
-  /** Tabby needs an email and a phone number, and the customer's account lacks one. */
+  /** Tabby needs an email and a phone number, and the customer's account lacks one. details.missing names them. */
   TABBY_CONTACT_REQUIRED: 'TABBY_CONTACT_REQUIRED',
   PAYMENT_INVALID_TRANSITION: 'PAYMENT_INVALID_TRANSITION',
   PAYMENT_PENDING_EXISTS: 'PAYMENT_PENDING_EXISTS',

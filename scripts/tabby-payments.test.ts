@@ -186,6 +186,27 @@ await check('refusals and missing contact details have their own codes', async (
   await assert.rejects(w.links.checkout(w.link.token, NOW, 'TABBY'), (e) => code(e) === 'TABBY_CONTACT_REQUIRED');
 });
 
+await check('missing contact details are named, and the ones the payer types fill the gap for this payment only', async () => {
+  const w = await world();
+  const user = w.db.tables.user!.find((u) => u.id === 'cust')!;
+  const missing = (e: unknown) => (e as { details?: { missing?: string[] } }).details?.missing;
+  const typed = { email: 'typed@example.com', phone: '0551234567' };
+  // The account's own details win over typed ones.
+  await w.links.checkout(w.link.token, NOW, 'TABBY', typed);
+  assert.equal(w.tabby.sent.at(-1).payment.buyer.email, 'otp.success@tabby.ai');
+  user.email = null;
+  await assert.rejects(w.links.checkout(w.link.token, NOW, 'TABBY', { phone: typed.phone }), (e) => { assert.deepEqual(missing(e), ['email']); return true; });
+  await w.links.checkout(w.link.token, NOW, 'TABBY', { email: typed.email });
+  assert.equal(w.tabby.sent.at(-1).payment.buyer.email, typed.email);
+  user.phone = null;
+  await assert.rejects(w.links.checkout(w.link.token, NOW, 'TABBY'), (e) => { assert.deepEqual(missing(e), ['email', 'phone']); return true; });
+  await w.links.checkout(w.link.token, NOW, 'TABBY', typed);
+  assert.match(String(w.tabby.sent.at(-1).payment.buyer.phone), /551234567$/);
+  assert.equal(user.email, null, 'not saved to the account');
+  assert.equal(user.phone, null, 'not saved to the account');
+  assert.ok((await w.links.checkout(w.link.token, NOW, 'CARD')).redirectUrl, 'a card needs neither');
+});
+
 await check('Tabby stays off without the merchant code or a secret key', async () => {
   const make = (e: Record<string, string>) => createTabbyGateway(config(e) as never);
   assert.equal(make({}), null);

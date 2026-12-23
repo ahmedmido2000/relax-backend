@@ -11,7 +11,7 @@ import { isDevelopmentEnv } from '../mail/dev-outbox.provider.js';
 import { branchScope } from '../rbac/access.js';
 import { Permissions } from '../rbac/permissions.decorator.js';
 import { DevGateway, PAYMENT_GATEWAY, type PaymentGateway } from './payment-gateway.js';
-import { CheckoutDto, ConfirmPaymentDto, CreatePaymentLinkDto, PaymentLinkDto, PaymentLinkQueryDto, PaymentMethodsDto, PublicPaymentLinkDto } from './payment-links.dto.js';
+import { ConfirmPaymentDto, CreatePaymentLinkDto, PaymentLinkDto, PaymentLinkQueryDto, PaymentMethodsDto, PublicPaymentLinkDto, StartPaymentDto } from './payment-links.dto.js';
 import { PaymentLinksService } from './payment-links.service.js';
 
 /** Dashboard: make, list and cancel payment links (payments:confirm to make or cancel, payments:read to list). */
@@ -74,13 +74,14 @@ export class PublicPayController {
 
   /**
    * Errors: PAYMENT_LINK_UNAVAILABLE (409), PAYMENT_GATEWAY_NOT_CONFIGURED (503), PAYMENT_GATEWAY_ERROR (502).
-   * Tabby only: TABBY_REJECTED / TABBY_AMOUNT_TOO_HIGH / TABBY_AMOUNT_TOO_LOW / TABBY_CONTACT_REQUIRED (409).
+   * Tabby only: TABBY_REJECTED / TABBY_AMOUNT_TOO_HIGH / TABBY_AMOUNT_TOO_LOW (409), and TABBY_CONTACT_REQUIRED (409, details.missing:
+   * "email" and/or "phone"): call again with the missing ones in the body.
    */
   @Post(':token/checkout')
   @HttpCode(HttpStatus.OK)
   @ApiOkResponse({ description: '{ redirectUrl }: the gateway payment page' })
-  checkout(@Param('token') token: string, @Body() dto?: CheckoutDto): Promise<{ redirectUrl: string }> {
-    return this.links.checkout(token, undefined, dto?.method);
+  checkout(@Param('token') token: string, @Body() dto?: StartPaymentDto): Promise<{ redirectUrl: string }> {
+    return this.links.checkout(token, undefined, dto?.method, dto);
   }
 
   /** After the gateway redirect. Errors: PAYMENT_NOT_COMPLETED (409) when the gateway says it is not paid. */
@@ -120,8 +121,8 @@ export class MyOrderPaymentsController {
   @HttpCode(HttpStatus.OK)
   @ApiOkResponse({ description: '{ redirectUrl }: the payment page' })
   @ApiNotFoundError('ORDER_NOT_FOUND')
-  pay(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto?: CheckoutDto): Promise<{ redirectUrl: string }> {
-    return this.links.payOwnOrder(user, id, dto?.method);
+  pay(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto?: StartPaymentDto): Promise<{ redirectUrl: string }> {
+    return this.links.payOwnOrder(user, id, dto?.method, undefined, dto);
   }
 }
 
@@ -137,8 +138,8 @@ export class GiftCardOrderPaymentsController {
   @HttpCode(HttpStatus.OK)
   @ApiOkResponse({ description: '{ redirectUrl }: the payment page' })
   @ApiNotFoundError('GIFT_CARD_ORDER_NOT_FOUND')
-  pay(@Param('id') id: string, @Body() dto?: CheckoutDto): Promise<{ redirectUrl: string }> {
-    return this.links.payGiftOrder(id, dto?.method);
+  pay(@Param('id') id: string, @Body() dto?: StartPaymentDto): Promise<{ redirectUrl: string }> {
+    return this.links.payGiftOrder(id, dto?.method, undefined, dto);
   }
 }
 

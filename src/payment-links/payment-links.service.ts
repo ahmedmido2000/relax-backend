@@ -3,6 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { randomBytes } from 'node:crypto';
 import type { AuthUser } from '../auth/auth.decorators.js';
 import { AuditService } from '../audit/audit.service.js';
+import { normalizeSaudiMobile } from '../account/dto/account.dto.js';
 import { AppException } from '../common/app.exception.js';
 import { ErrorCode } from '../common/error-codes.js';
 import { moneyFromApi, moneyToApi } from '../common/money.js';
@@ -16,7 +17,7 @@ import { PrismaService } from '../prisma/prisma.service.js';
 import { assertInScope, type BranchScope } from '../rbac/access.js';
 import { fromDbDate } from '../staff/staff-rules.js';
 import { GatewayError, GatewayRejectedError, PAYMENT_GATEWAY, TABBY_GATEWAY, type CreateChargeInput, type GatewayCharge, type PaymentGateway } from './payment-gateway.js';
-import type { CreatePaymentLinkDto, PayMethod, PaymentLinkDto, PaymentLinkQueryDto, PaymentLinkState, PublicPaymentLinkDto } from './payment-links.dto.js';
+import type { CreatePaymentLinkDto, PayContact, PayMethod, PaymentLinkDto, PaymentLinkQueryDto, PaymentLinkState, PublicPaymentLinkDto } from './payment-links.dto.js';
 
 type Tx = Prisma.TransactionClient;
 const DEFAULT_HOURS = 24;
@@ -206,7 +207,7 @@ export class PaymentLinksService {
   }
 
   /** The customer pays her own order from the site: everything it still owes, through a payment link (reused while it fits). */
-  async payOwnOrder(customer: AuthUser, orderId: string, method: PayMethod = 'CARD', now = new Date()): Promise<{ redirectUrl: string }> {
+  async payOwnOrder(customer: AuthUser, orderId: string, method: PayMethod = 'CARD', now = new Date(), given?: PayContact): Promise<{ redirectUrl: string }> {
     this.requireGateway(method);
     const order = await this.prisma.order.findFirst({ where: { id: orderId, customerId: customer.id }, select: { id: true } });
     if (!order) throw new AppException(ErrorCode.ORDER_NOT_FOUND, HttpStatus.NOT_FOUND);
@@ -214,7 +215,7 @@ export class PaymentLinksService {
     const current = await this.prisma.paymentLink.findFirst({ where: { orderId, status: 'PENDING', expiresAt: { gt: now } } });
     const id = current?.amount.equals(open) ? current.id : await this.createForOrder(customer, { orderId }, undefined, now);
     const link = await this.prisma.paymentLink.findUniqueOrThrow({ where: { id }, select: { token: true } });
-    return this.checkout(link.token, now, method);
+    return this.checkout(link.token, now, method, given);
   }
 
   /** Still to be paid: not issued, cancelled or already paid. */
@@ -223,7 +224,7 @@ export class PaymentLinksService {
   }
 
   /** The buyer pays a gift card request (guests too): the request's amount, through a payment link (reused while valid). */
-  async payGiftOrder(orderId: string, method: PayMethod = 'CARD', now = new Date()): Promise<{ redirectUrl: string }> {
+  async payGiftOrder(orderId: string, method: PayMethod = 'CARD', now = new Date(), given?: PayContact): Promise<{ redirectUrl: string }> {
     this.requireGateway(method);
     const token = await this.prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT id FROM gift_card_orders WHERE id = ${orderId} FOR UPDATE`;
@@ -241,7 +242,7 @@ export class PaymentLinksService {
       });
       return link.token;
     });
-    return this.checkout(token, now, method);
+    return this.checkout(token, now, method, given);
   }
 
   /** A gift card has no visit address: the first active branch stands in for the one Tabby requires. */
@@ -268,10 +269,15 @@ export class PaymentLinksService {
   }
 
   /** What the gateway is told about a link: who pays, for what. Refuses a link whose booking or gift changed since. */
-  private async chargeDetails(link: PaymentLink, method: PayMethod, now: Date): Promise<Pick<CreateChargeInput, 'bookingId' | 'description' | 'category' | 'customer' | 'buyer'>> {
+  private async chargeDetails(link: PaymentLink, method: PayMethod, now: Date, given?: PayContact): Promise<Pick<CreateChargeInput, 'bookingId' | 'description' | 'category' | 'customer' | 'buyer'>> {
     const contact = (c: CreateChargeInput['customer']) => {
-      if (method === 'TABBY' && (!c.email || !c.phone)) throw new AppException(ErrorCode.TABBY_CONTACT_REQUIRED, HttpStatus.CONFLICT);
-      return c;
+      if (method !== 'TABBY') return c;
+      // What the payer typed only fills a gap: it never replaces the account's own details and is not saved to it.
+      const email = c.email || given?.email || null;
+      const phone = c.phone || (given?.phone ? normalizeSaudiMobile(given.phone) : null);
+      const missing = [...(email ? [] : ['email']), ...(phone ? [] : ['phone'])];
+      if (missing.length) throw new AppException(ErrorCode.TABBY_CONTACT_REQUIRED, HttpStatus.CONFLICT, { missing });
+      return { ...c, email, phone };
     };
     if (link.giftCardOrderId) {
       const gift = await this.prisma.giftCardOrder.findUniqueOrThrow({ where: { id: link.giftCardOrderId } });
@@ -297,13 +303,13 @@ export class PaymentLinksService {
   }
 
   /** Starts a gateway charge for the link and returns the gateway's payment page. */
-  async checkout(token: string, now = new Date(), method: PayMethod = 'CARD'): Promise<{ redirectUrl: string }> {
+  async checkout(token: string, now = new Date(), method: PayMethod = 'CARD', given?: PayContact): Promise<{ redirectUrl: string }> {
     const gateway = this.requireGateway(method);
     const link = await this.prisma.paymentLink.findUnique({ where: { token } });
     if (!link) throw notFound();
     const state = linkState(link, now);
     if (state !== 'PENDING') throw unavailable(state);
-    const details = await this.chargeDetails(link, method, now);
+    const details = await this.chargeDetails(link, method, now, given);
     try {
       const charge = await gateway.createCharge({
         amount: moneyToApi(link.amount), linkId: link.id, ...details,
