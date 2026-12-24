@@ -3,7 +3,8 @@ import { ACTIVE_BOOKING_STATUSES } from '../bookings/booking-rules.js';
 import { AppException } from '../common/app.exception.js';
 import { ErrorCode } from '../common/error-codes.js';
 import type { Prisma } from '../generated/prisma/client.js';
-import { fromDbDate, rangesOverlap, toMinutes, weekdayOf, type DateTimeRange, type Shift } from './staff-rules.js';
+import { staffWorkingIntervals } from '../availability/availability-engine.js';
+import { addDays, endMinutes, fromDbDate, rangesOverlap, toMinutes, weekdayOf, type DateTimeRange, type Shift } from './staff-rules.js';
 
 /**
  * Batch 3c: schedule / time-off / deactivation changes must not strand an active booking. All checks run inside the
@@ -34,17 +35,49 @@ export function staffBookingConflict(bookings: BookingSlot[]): AppException {
   });
 }
 
-/** Bookings overlapping a time-off range (whole days, or a time range). Touching ranges do not overlap. */
-export function bookingsInRange(bookings: BookingSlot[], range: DateTimeRange): BookingSlot[] {
-  return bookings.filter((b) => rangesOverlap({ startDate: b.date, endDate: b.date, startTime: b.startTime, endTime: b.endTime }, range));
+/** Active exceptions by local date: they replace that day's weekly hours. */
+export type ExceptionMap = Map<string, { dayOff: boolean; startTime: string | null; endTime: string | null }>;
+export interface WorkPlan {
+  shifts: Shift[];
+  exceptions: ExceptionMap;
 }
 
-/** Booking lies entirely inside [startTime, endTime] of its day. */
-export const withinHours = (b: BookingSlot, startTime: string, endTime: string): boolean =>
-  toMinutes(b.startTime) >= toMinutes(startTime) && toMinutes(b.endTime) <= toMinutes(endTime);
+export async function loadPlan(tx: Prisma.TransactionClient, staffId: string): Promise<WorkPlan> {
+  const [shifts, exceptions] = await Promise.all([
+    tx.staffWeeklyShift.findMany({ where: { staffId }, select: { weekday: true, startTime: true, endTime: true } }),
+    tx.staffScheduleException.findMany({ where: { staffId, cancelledAt: null }, select: { date: true, dayOff: true, startTime: true, endTime: true } }),
+  ]);
+  return { shifts, exceptions: new Map(exceptions.map((e) => [fromDbDate(e.date), { dayOff: e.dayOff, startTime: e.startTime, endTime: e.endTime }])) };
+}
 
-/** Bookings a weekly schedule would no longer cover (dates with an active exception follow the exception instead). */
-export function bookingsOutsideShifts(bookings: BookingSlot[], shifts: Shift[], exceptionDates: Set<string>): BookingSlot[] {
-  return bookings.filter((b) => !exceptionDates.has(b.date)
-    && !shifts.some((s) => s.weekday === weekdayOf(b.date) && withinHours(b, s.startTime, s.endTime)));
+/** The visit lies inside the work day that starts `offset` days from its own date (-1 = the evening before). */
+function coveredBy(b: BookingSlot, plan: WorkPlan, offset: number): boolean {
+  const date = addDays(b.date, offset);
+  const weekday = weekdayOf(date);
+  const start = toMinutes(b.startTime) - offset * 1440;
+  const end = endMinutes(b.startTime, b.endTime) - offset * 1440;
+  return staffWorkingIntervals({ staffId: '', shifts: plan.shifts.filter((s) => s.weekday === weekday), exception: plan.exceptions.get(date) ?? null, timeOff: [], busy: [] }, date)
+    .some((i) => i.start <= start && end <= i.end);
+}
+
+export const isCovered = (b: BookingSlot, plan: WorkPlan): boolean => coveredBy(b, plan, 0) || coveredBy(b, plan, -1);
+
+/**
+ * Bookings a time-off range would strand. Hours off: whatever they overlap. Whole days: the work days themselves, so a
+ * visit at 00:00 at the end of the evening before a leave stays, and one after midnight on its last evening does not.
+ */
+export function bookingsInRange(bookings: BookingSlot[], range: DateTimeRange, plan: WorkPlan): BookingSlot[] {
+  if (range.startTime) return bookings.filter((b) => rangesOverlap({ startDate: b.date, endDate: b.date, startTime: b.startTime, endTime: b.endTime }, range));
+  return bookings.filter((b) => {
+    const workDate = !coveredBy(b, plan, 0) && coveredBy(b, plan, -1) ? addDays(b.date, -1) : b.date;
+    return range.startDate <= workDate && workDate <= range.endDate;
+  });
+}
+
+/**
+ * Bookings a schedule change would leave outside working hours. `always` = dates the change is about: there a booking
+ * must fit the new hours; elsewhere only a booking that fitted before and no longer does counts.
+ */
+export function bookingsStranded(bookings: BookingSlot[], before: WorkPlan, after: WorkPlan, always: (date: string) => boolean): BookingSlot[] {
+  return bookings.filter((b) => !isCovered(b, after) && (always(b.date) || isCovered(b, before)));
 }

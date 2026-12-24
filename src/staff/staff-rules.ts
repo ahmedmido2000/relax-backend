@@ -3,7 +3,8 @@
  *
  * Business timezone: Asia/Riyadh (UTC+3, no DST). Times are local "HH:mm" strings; dates are local calendar dates
  * "YYYY-MM-DD" stored in Postgres DATE columns. Weekdays: 0 = Sunday … 6 = Saturday (JavaScript getUTCDay of the
- * local date). Overnight shifts are not supported (start < end within one day; "24:00" may end a shift).
+ * local date). A shift belongs to the day it starts on and may end after midnight: an end at or before the start is on
+ * the next day (16:00-01:00), at most until LATEST_OVERNIGHT_END. "24:00" may also end a shift.
  */
 export const BUSINESS_TIMEZONE = 'Asia/Riyadh';
 
@@ -19,6 +20,21 @@ export const isEndTime = (v: unknown): v is string => typeof v === 'string' && E
 export function toMinutes(time: string): number {
   const [h = 0, m = 0] = time.split(':').map(Number);
   return h * 60 + m;
+}
+
+/** Latest end of a shift that runs past midnight; a later one is most likely swapped times (18:00-10:00). */
+export const LATEST_OVERNIGHT_END = '06:00';
+
+/** End of a range in minutes since the midnight it starts after: an end at or before the start is on the next day. */
+export function endMinutes(startTime: string, endTime: string): number {
+  const end = toMinutes(endTime);
+  return end <= toMinutes(startTime) ? end + DAY_MINUTES : end;
+}
+
+/** Start < end on one day, or an end after midnight up to LATEST_OVERNIGHT_END. */
+export function isWorkRange(startTime: unknown, endTime: unknown): boolean {
+  if (!isTime(startTime) || !isEndTime(endTime) || startTime === endTime) return false;
+  return toMinutes(startTime) < toMinutes(endTime) || toMinutes(endTime) <= toMinutes(LATEST_OVERNIGHT_END);
 }
 
 /** A real calendar date in "YYYY-MM-DD" form (rejects 2026-02-30). */
@@ -43,6 +59,11 @@ export function riyadhToday(now: Date = new Date()): string {
   return new Intl.DateTimeFormat('en-CA', { timeZone: BUSINESS_TIMEZONE, year: 'numeric', month: '2-digit', day: '2-digit' }).format(now);
 }
 
+/** The local date `days` after (or before) a date. */
+export function addDays(date: string, days: number): string {
+  return fromDbDate(new Date(toDbDate(date).getTime() + days * 86_400_000));
+}
+
 /** Weekday (0 = Sunday) of a local date. */
 export function weekdayOf(date: string): number {
   return toDbDate(date).getUTCDay();
@@ -56,28 +77,30 @@ export interface Shift {
   endTime: string;
 }
 
-/** Valid weekday and a non-empty same-day time range. */
+/** Valid weekday and a non-empty time range (it may end after midnight). */
 export function isValidShift(s: Shift): boolean {
   return (
     Number.isInteger(s.weekday) &&
     s.weekday >= 0 &&
     s.weekday <= 6 &&
-    isTime(s.startTime) &&
-    isEndTime(s.endTime) &&
-    toMinutes(s.startTime) < toMinutes(s.endTime)
+    isWorkRange(s.startTime, s.endTime)
   );
 }
 
 /**
- * First pair of overlapping shifts on the same weekday, or null. Touching shifts (10:00-14:00, 14:00-18:00) are
+ * First pair of overlapping shifts in the week, or null (a shift past midnight can overlap the next weekday's). Touching shifts (10:00-14:00, 14:00-18:00) are
  * allowed. Returns indexes into the input array.
  */
 export function findShiftOverlap(shifts: Shift[]): [number, number] | null {
   const order = shifts.map((s, i) => ({ ...s, i })).sort((a, b) => a.weekday - b.weekday || toMinutes(a.startTime) - toMinutes(b.startTime));
-  for (let k = 1; k < order.length; k++) {
-    const prev = order[k - 1]!;
-    const cur = order[k]!;
-    if (prev.weekday === cur.weekday && toMinutes(cur.startTime) < toMinutes(prev.endTime)) return [prev.i, cur.i];
+  const from = (s: Shift) => s.weekday * DAY_MINUTES + toMinutes(s.startTime);
+  const to = (s: Shift) => s.weekday * DAY_MINUTES + endMinutes(s.startTime, s.endTime);
+  const week = 7 * DAY_MINUTES;
+  for (let a = 0; a < order.length; a++) for (let b = a + 1; b < order.length; b++) {
+    const x = order[a]!;
+    const y = order[b]!;
+    // The second test: Saturday night running into Sunday, the first day of the week.
+    if (from(y) < to(x) || from(x) + week < to(y)) return [x.i, y.i];
   }
   return null;
 }
@@ -112,7 +135,7 @@ export function checkRange(r: DateTimeRange, allowTimes: boolean): RangeProblem 
 export function rangeMinutes(r: DateTimeRange): [number, number] {
   const start = dayIndex(r.startDate) * DAY_MINUTES + (r.startTime ? toMinutes(r.startTime) : 0);
   const end = r.startTime && r.endTime
-    ? dayIndex(r.endDate) * DAY_MINUTES + toMinutes(r.endTime)
+    ? dayIndex(r.endDate) * DAY_MINUTES + endMinutes(r.startTime, r.endTime)
     : (dayIndex(r.endDate) + 1) * DAY_MINUTES;
   return [start, end];
 }

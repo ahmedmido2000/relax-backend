@@ -82,7 +82,7 @@ export class ResetStaffPasswordDto {
 export class ShiftDto {
   @ApiProperty({ description: '0 = Sunday … 6 = Saturday' }) @IsInt() @Min(0) @Max(6) weekday!: number;
   @ApiProperty({ example: '10:00' }) @Matches(TIME) startTime!: string;
-  @ApiProperty({ example: '18:00', description: 'Same day, after startTime; "24:00" allowed' }) @Matches(TIME) endTime!: string;
+  @ApiProperty({ example: '18:00', description: '"24:00" allowed; an end before startTime is on the next day (16:00-01:00), at most 06:00' }) @Matches(TIME) endTime!: string;
 }
 
 export class SetWeeklyScheduleDto {

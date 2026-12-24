@@ -9,7 +9,7 @@ import { CustomerNotifier, type CustomerEvent, type CustomerEventKind } from '..
 import { NotificationsService } from '../notifications/notifications.service.js';
 import { AuditService } from '../audit/audit.service.js';
 import type { AuthUser } from '../auth/auth.decorators.js';
-import { toInstant } from '../availability/availability-engine.js';
+import { clockTime, toInstant } from '../availability/availability-engine.js';
 import { AvailabilityService } from '../availability/availability.service.js';
 import { AppException } from '../common/app.exception.js';
 import { ErrorCode } from '../common/error-codes.js';
@@ -33,7 +33,6 @@ import {
   checkAdminTransition,
   checkStaffTransition,
   customerCancellationFeePercent,
-  minutesOverlap,
 } from './booking-rules.js';
 import type {
   AdminBookingDto,
@@ -91,7 +90,6 @@ export function newCompletionCode(): string {
 /** Internal: the request key was already used; the caller returns the existing booking. */
 class ReplayedRequest extends Error {}
 
-const hhmm = (m: number) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
 
 /**
  * P4 bookings. Creation: P3 availability gives the candidate staff; then, in ONE transaction, each candidate's staff
@@ -165,7 +163,7 @@ export class BookingsService {
     const start = toMinutes(dto.startTime);
     const endOf = (minutes: number) => {
       const end = start + minutes;
-      return { end, endTime: hhmm(end) };
+      return { end, endTime: clockTime(end) };
     };
     if (dto.packageId) {
       // Slice 2: one visit at the package's own price and duration (availability already validated it).
@@ -339,10 +337,10 @@ export class BookingsService {
         // and a later one waits for this booking (and then refuses to strand it).
         if (!override && !(await this.availability.staffAvailableAt(query, now)).includes(staffId)) continue;
         const taken = await tx.booking.findMany({
-          where: { staffId, date: toDbDate(dto.date), status: { in: [...ACTIVE_BOOKING_STATUSES] } },
-          select: { startTime: true, endTime: true },
+          where: { staffId, status: { in: [...ACTIVE_BOOKING_STATUSES] }, startsAt: { lt: endsAt }, endsAt: { gt: startsAt } },
+          select: { id: true },
         });
-        if (!override && taken.some((b) => minutesOverlap({ start, end }, { start: toMinutes(b.startTime), end: toMinutes(b.endTime) }))) continue;
+        if (!override && taken.length > 0) continue;
         const created = await tx.booking.create({
           data: {
             customerId: customer.id,
@@ -493,7 +491,7 @@ export class BookingsService {
     if (candidates.length === 0) throw slotUnavailable();
     const start = toMinutes(dto.startTime);
     const end = start + booking.durationMinutes;
-    const endTime = `${String(Math.floor(end / 60)).padStart(2, '0')}:${String(end % 60).padStart(2, '0')}`;
+    const endTime = clockTime(end);
     const startsAt = new Date(toInstant(dto.date, start));
     const endsAt = new Date(toInstant(dto.date, end));
     await this.prisma.$transaction(async (tx) => {
@@ -510,10 +508,10 @@ export class BookingsService {
         await tx.$queryRaw`SELECT id FROM staff WHERE id = ${staffId} FOR UPDATE`;
         if (!(await this.availability.staffAvailableAt(query, now)).includes(staffId)) continue;
         const taken = await tx.booking.findMany({
-          where: { staffId, id: { not: id }, date: toDbDate(dto.date), status: { in: [...ACTIVE_BOOKING_STATUSES] } },
-          select: { startTime: true, endTime: true },
+          where: { staffId, id: { not: id }, status: { in: [...ACTIVE_BOOKING_STATUSES] }, startsAt: { lt: endsAt }, endsAt: { gt: startsAt } },
+          select: { id: true },
         });
-        if (taken.some((b) => minutesOverlap({ start, end }, { start: toMinutes(b.startTime), end: toMinutes(b.endTime) }))) continue;
+        if (taken.length > 0) continue;
         const changed = await tx.booking.updateMany({
           where: { id, customerId: customer.id, status: booking.status, startsAt: booking.startsAt },
           data: { staffId, date: toDbDate(dto.date), startTime: dto.startTime, endTime, startsAt, endsAt, reminderSentAt: null, dayReminderSentAt: null, pendingAlertSentAt: null },
@@ -662,13 +660,13 @@ export class BookingsService {
         await tx.$queryRaw`SELECT id FROM staff WHERE id = ${staffId} FOR UPDATE`;
         if (!(await this.availability.staffAvailableAt(query, now)).includes(staffId)) continue;
         const taken = await tx.booking.findMany({
-          where: { staffId, id: { not: id }, date: toDbDate(date), status: { in: [...ACTIVE_BOOKING_STATUSES] } },
-          select: { startTime: true, endTime: true },
+          where: { staffId, id: { not: id }, status: { in: [...ACTIVE_BOOKING_STATUSES] }, startsAt: { lt: endsAt }, endsAt: { gt: startsAt } },
+          select: { id: true },
         });
-        if (taken.some((b) => minutesOverlap({ start, end }, { start: toMinutes(b.startTime), end: toMinutes(b.endTime) }))) continue;
+        if (taken.length > 0) continue;
         const changed = await tx.booking.updateMany({
           where: { id, status: booking.status, startsAt: booking.startsAt, staffId: booking.staffId },
-          data: { staffId, date: toDbDate(date), startTime, endTime: hhmm(end), startsAt, endsAt, reminderSentAt: null, dayReminderSentAt: null, pendingAlertSentAt: null },
+          data: { staffId, date: toDbDate(date), startTime, endTime: clockTime(end), startsAt, endsAt, reminderSentAt: null, dayReminderSentAt: null, pendingAlertSentAt: null },
         });
         if (changed.count !== 1) throw new AppException(ErrorCode.BOOKING_INVALID_TRANSITION, HttpStatus.CONFLICT, { reason: 'CHANGED_CONCURRENTLY' });
         newStaffId = staffId;

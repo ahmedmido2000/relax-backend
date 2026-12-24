@@ -124,7 +124,7 @@ export class OverviewService {
     const todayLive = todays.filter((r) => r.status !== 'CANCELLED');
     const nowHm = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Riyadh', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(now);
     const upcoming = todays
-      .filter((r) => (ACTIVE_TODAY as readonly string[]).includes(r.status) && r.endTime > nowHm)
+      .filter((r) => (ACTIVE_TODAY as readonly string[]).includes(r.status) && (r.endTime > nowHm || r.endTime <= r.startTime))
       .slice(0, 10)
       .map((r) => ({
         id: r.id, startTime: r.startTime, endTime: r.endTime, status: r.status, serviceNameAr: r.serviceNameAr,

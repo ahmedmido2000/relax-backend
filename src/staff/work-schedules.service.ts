@@ -5,7 +5,7 @@ import { AppException } from '../common/app.exception.js';
 import { ErrorCode } from '../common/error-codes.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { assertInScope, type BranchScope } from '../rbac/access.js';
-import { fromDbDate, toDbDate } from './staff-rules.js';
+import { findShiftOverlap, fromDbDate, isValidShift, toDbDate } from './staff-rules.js';
 import { StaffScheduleService } from './staff-schedule.service.js';
 
 export interface WorkShift { weekday: number; startTime: string; endTime: string }
@@ -44,13 +44,10 @@ export class WorkSchedulesService {
 
   /** Same validation as a specialist's own weekly hours (checked by a dry run on no one: shapes only). */
   private validate(shifts: WorkShift[]): void {
-    const re = /^([01]\d|2[0-3]):[0-5]\d$|^24:00$/;
-    const bad = shifts.findIndex((s) => !re.test(s.startTime) || !re.test(s.endTime) || s.startTime >= s.endTime || s.weekday < 0 || s.weekday > 6);
+    const bad = shifts.findIndex((s) => !isValidShift(s));
     if (bad >= 0) throw new AppException(ErrorCode.SCHEDULE_INVALID_TIME_RANGE, HttpStatus.BAD_REQUEST, { index: bad });
-    for (let i = 0; i < shifts.length; i++) for (let j = i + 1; j < shifts.length; j++) {
-      const a = shifts[i]!, b = shifts[j]!;
-      if (a.weekday === b.weekday && a.startTime < b.endTime && b.startTime < a.endTime) throw new AppException(ErrorCode.SCHEDULE_SHIFT_OVERLAP, HttpStatus.BAD_REQUEST, { indexes: [i, j] });
-    }
+    const overlap = findShiftOverlap(shifts);
+    if (overlap) throw new AppException(ErrorCode.SCHEDULE_SHIFT_OVERLAP, HttpStatus.BAD_REQUEST, { indexes: overlap });
   }
 
   async create(actor: AuthUser, dto: { nameAr: string; shifts: WorkShift[] }): Promise<WorkScheduleDto> {

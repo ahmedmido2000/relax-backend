@@ -83,7 +83,3 @@ export function canCustomerReschedule(status: BookingStatus, startsAt: Date, now
 
 export const canCustomerCancel = (status: BookingStatus): boolean => CUSTOMER_CHANGEABLE_STATUSES.includes(status);
 
-/** Half-open minute intervals on one local day overlap (touching bookings do not). */
-export function minutesOverlap(a: { start: number; end: number }, b: { start: number; end: number }): boolean {
-  return a.start < b.end && b.start < a.end;
-}

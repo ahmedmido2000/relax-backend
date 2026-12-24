@@ -62,7 +62,7 @@ export class FakePrisma {
         if ('lt' in cond && !(value != null && cmp(value, cond.lt) < 0)) return false;
         if ('lte' in cond && !(value != null && cmp(value, cond.lte) <= 0)) return false;
         if ('not' in cond && (cond.not === null ? value == null : sameValue(value, cond.not))) return false;
-        if ('in' in cond && !(cond.in as unknown[]).includes(value)) return false;
+        if ('in' in cond && !(cond.in as unknown[]).some((v) => sameValue(value, v))) return false;
         return true;
       }
       // Compound unique keys (e.g. customerId_requestKey: { customerId, requestKey }) match their fields.

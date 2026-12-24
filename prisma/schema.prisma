@@ -412,7 +412,7 @@ model StaffWeeklyShift {
   id        String @id @default(cuid())
   staffId   String @map("staff_id")
   weekday   Int    @db.SmallInt
-  /// "HH:mm", Asia/Riyadh; startTime < endTime (no overnight shifts).
+  /// "HH:mm", Asia/Riyadh; an end at or before the start is on the next day (16:00-01:00).
   startTime String @map("start_time")
   endTime   String @map("end_time")
 

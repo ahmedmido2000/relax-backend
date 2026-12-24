@@ -2,9 +2,10 @@ import { HttpStatus, Inject, Injectable } from '@nestjs/common';
 import { AppException } from '../common/app.exception.js';
 import { ErrorCode } from '../common/error-codes.js';
 import { PrismaService } from '../prisma/prisma.service.js';
-import { BUSINESS_TIMEZONE, findShiftOverlap, fromDbDate, isLocalDate, isValidShift, toDbDate, weekdayOf } from '../staff/staff-rules.js';
+import { addDays, BUSINESS_TIMEZONE, findShiftOverlap, fromDbDate, isLocalDate, isValidShift, toDbDate, weekdayOf } from '../staff/staff-rules.js';
 import {
   BUSINESS_UTC_OFFSET,
+  DAY_MINUTES,
   blockedIntervalOnDate,
   computeDayAvailability,
   staffForSlot,
@@ -21,7 +22,8 @@ export const MIN_LEAD_MINUTES = 60;
 export const MAX_DAYS_AHEAD = 60;
 
 /**
- * Busy time of staff members on a local date (existing bookings). There is no bookings table before P4, so the bound
+ * Busy time of staff members around a local date, in minutes since its midnight (existing bookings, including one that
+ * runs into the date from the evening before or starts right after it). There is no bookings table before P4, so the bound
  * implementation returns nothing; P4 replaces it with real bookings (and re-checks inside the booking transaction).
  */
 export interface StaffBusySource {
@@ -177,21 +179,24 @@ export class AvailabilityService {
     if (!branch || !branch.active || !branch.city?.active) throw new AppException(ErrorCode.BRANCH_NOT_FOUND, HttpStatus.NOT_FOUND);
 
     const day = toDbDate(query.date);
-    const weekday = weekdayOf(query.date);
-    const holiday = await this.prisma.holiday.count({
-      where: { active: true, startDate: { lte: day }, endDate: { gte: day }, OR: [{ branchId: null }, { branchId: branch.id }] },
+    // Hours may run past midnight, so the day before and the day after count too.
+    const [before, after] = [addDays(query.date, -1), addDays(query.date, 1)];
+    const [dayBefore, dayAfter] = [toDbDate(before), toDbDate(after)];
+    const holidayRows = await this.prisma.holiday.findMany({
+      where: { active: true, startDate: { lte: dayAfter }, endDate: { gte: dayBefore }, OR: [{ branchId: null }, { branchId: branch.id }] },
     });
+    const holidayOn = (d: Date) => holidayRows.some((h) => h.startDate.getTime() <= d.getTime() && h.endDate.getTime() >= d.getTime());
     // Blocked periods of this branch or of all branches overlapping the local day (no new bookings inside them).
     const dayStart = new Date(toInstant(query.date, 0));
-    const dayEnd = new Date(toInstant(query.date, 24 * 60));
+    const dayEnd = new Date(toInstant(query.date, 2 * DAY_MINUTES));
     const blockedRows = await this.prisma.blockedPeriod.findMany({
       where: { cancelledAt: null, startsAt: { lt: dayEnd }, endsAt: { gt: dayStart }, OR: [{ branchId: null }, { branchId: branch.id }] },
     });
-    const blocked = blockedRows.map((b) => blockedIntervalOnDate(query.date, b.startsAt, b.endsAt)).filter((i): i is Interval => i !== null);
+    const blocked = blockedRows.map((b) => blockedIntervalOnDate(query.date, b.startsAt, b.endsAt, 2 * DAY_MINUTES)).filter((i): i is Interval => i !== null);
     const hourRows = await this.prisma.branchHours.findMany({ where: { branchId: branch.id } });
-    const branchHours: TimeRange[] | null = hourRows.length === 0
+    const hoursOn = (date: string): TimeRange[] | null => hourRows.length === 0
       ? null
-      : hourRows.filter((h) => h.weekday === weekday).map((h) => ({ startTime: h.startTime, endTime: h.endTime }));
+      : hourRows.filter((h) => h.weekday === weekdayOf(date)).map((h) => ({ startTime: h.startTime, endTime: h.endTime }));
 
     // Staff: active, assigned to this branch, performing this service (for a package: every service in it).
     const performers = await this.prisma.staffService.findMany({ where: { serviceId: { in: serviceIds } } });
@@ -210,15 +215,19 @@ export class AvailabilityService {
     })) >= branch.maxDailyBookings;
     const allStaffIds = branchFull ? [] : staffRows.map((s) => s.id);
     const [shifts, exceptions, timeOff, busy] = await Promise.all([
-      this.prisma.staffWeeklyShift.findMany({ where: { staffId: { in: allStaffIds }, weekday } }),
-      this.prisma.staffScheduleException.findMany({ where: { staffId: { in: allStaffIds }, date: day, cancelledAt: null } }),
-      this.prisma.staffTimeOff.findMany({ where: { staffId: { in: allStaffIds }, cancelledAt: null, startDate: { lte: day }, endDate: { gte: day } } }),
+      this.prisma.staffWeeklyShift.findMany({ where: { staffId: { in: allStaffIds }, weekday: { in: [before, query.date, after].map(weekdayOf) } } }),
+      this.prisma.staffScheduleException.findMany({ where: { staffId: { in: allStaffIds }, date: { in: [dayBefore, day, dayAfter] }, cancelledAt: null } }),
+      this.prisma.staffTimeOff.findMany({ where: { staffId: { in: allStaffIds }, cancelledAt: null, startDate: { lte: dayAfter }, endDate: { gte: dayBefore } } }),
       this.busy.busyIntervals(allStaffIds, query.date, query.excludeBookingId),
     ]);
     const limitOf = new Map(staffRows.map((s) => [s.id, s.maxDailyBookings]));
     const staffIds = allStaffIds.filter((id) => {
       const max = limitOf.get(id);
-      return max == null || (busy.get(id) ?? []).length < max;
+      return max == null || (busy.get(id) ?? []).filter((i) => i.start >= 0 && i.start < DAY_MINUTES).length < max;
+    });
+    const workOn = (id: string, date: string) => ({
+      shifts: shifts.filter((s) => s.staffId === id && s.weekday === weekdayOf(date)).map((s) => ({ startTime: s.startTime, endTime: s.endTime })),
+      exception: exceptions.find((e) => e.staffId === id && fromDbDate(e.date) === date) ?? null,
     });
 
     return {
@@ -229,13 +238,16 @@ export class AvailabilityService {
         slotIntervalMinutes: SLOT_INTERVAL_MINUTES,
         minLeadMinutes: MIN_LEAD_MINUTES,
         maxDaysAhead: MAX_DAYS_AHEAD,
-        branchHours,
-        holiday: holiday > 0,
+        branchHours: hoursOn(query.date),
+        holiday: holidayOn(day),
+        previousDay: { branchHours: hoursOn(before), holiday: holidayOn(dayBefore) },
+        nextDay: { branchHours: hoursOn(after), holiday: holidayOn(dayAfter) },
         blocked,
         staff: staffIds.map((id) => ({
           staffId: id,
-          shifts: shifts.filter((s) => s.staffId === id).map((s) => ({ startTime: s.startTime, endTime: s.endTime })),
-          exception: exceptions.find((e) => e.staffId === id) ?? null,
+          ...workOn(id, query.date),
+          previous: workOn(id, before),
+          next: workOn(id, after),
           timeOff: timeOff
             .filter((t) => t.staffId === id)
             .map((t) => ({ startDate: fromDbDate(t.startDate), endDate: fromDbDate(t.endDate), startTime: t.startTime, endTime: t.endTime })),

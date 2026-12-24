@@ -13,8 +13,12 @@
  *   intersected with the branch opening hours (only when the branch has hours configured)
  *   minus busy intervals (existing bookings; supplied by the caller).
  * A branch holiday on the date closes everything.
+ *
+ * Shifts, exceptions, leave and holidays belong to the day the work starts on, so a shift that ends after midnight
+ * (16:00-01:00) also gives time on the next date. A date is therefore worked out from the day before, the day itself and
+ * the day after, all in minutes since the date's own midnight (so before = negative, after midnight = 1440 and more).
  */
-import { BUSINESS_TIMEZONE, isEndTime, isLocalDate, isTime, riyadhToday, toMinutes } from '../staff/staff-rules.js';
+import { addDays, BUSINESS_TIMEZONE, endMinutes, isEndTime, isLocalDate, isTime, isWorkRange, riyadhToday, toMinutes } from '../staff/staff-rules.js';
 
 /** Fixed offset of Asia/Riyadh (no daylight saving). Used to publish slot instants. */
 export const BUSINESS_UTC_OFFSET = '+03:00';
@@ -35,14 +39,21 @@ export interface TimeOffRecord {
   startTime?: string | null;
   endTime?: string | null;
 }
+export interface AdjacentWork {
+  shifts: TimeRange[];
+  exception?: { dayOff: boolean; startTime?: string | null; endTime?: string | null } | null;
+}
 export interface StaffDayInput {
   staffId: string;
   /** Weekly shifts for the date's weekday. */
   shifts: TimeRange[];
   /** Active (not cancelled) exception for the date, if any. */
   exception?: { dayOff: boolean; startTime?: string | null; endTime?: string | null } | null;
+  /** The same for the day before and the day after (hours that run past midnight). */
+  previous?: AdjacentWork;
+  next?: AdjacentWork;
   timeOff: TimeOffRecord[];
-  /** Existing commitments on the date, minutes since local midnight. */
+  /** Existing commitments around the date, minutes since its local midnight. */
   busy: Interval[];
 }
 export interface DayAvailabilityInput {
@@ -55,6 +66,9 @@ export interface DayAvailabilityInput {
   /** null = the branch has no structured hours (no branch-level limit). [] = closed that weekday. */
   branchHours: TimeRange[] | null;
   holiday: boolean;
+  /** Opening hours and holidays of the day before and the day after. */
+  previousDay?: { branchHours: TimeRange[] | null; holiday: boolean };
+  nextDay?: { branchHours: TimeRange[] | null; holiday: boolean };
   /** Blocked periods of the branch (or all branches) on the date, minutes since local midnight: no new bookings. */
   blocked?: Interval[];
   staff: StaffDayInput[];
@@ -121,6 +135,17 @@ export function rangeToInterval(r: { startTime?: string | null; endTime?: string
   return end > start ? { start, end } : null;
 }
 
+/** Working hours as minutes; an end at or before the start is after midnight (16:00-01:00 = 960-1500). */
+export function workInterval(r: { startTime?: string | null; endTime?: string | null }): Interval | null {
+  if (!isWorkRange(r.startTime, r.endTime)) return null;
+  return { start: toMinutes(r.startTime!), end: endMinutes(r.startTime!, r.endTime!) };
+}
+
+/** Minutes since midnight -> "HH:mm": "24:00" at the end of the day, then the time on the next day (1470 = "00:30"). */
+export const clockTime = (minutes: number): string => fmt(minutes > DAY_MINUTES ? minutes - DAY_MINUTES : minutes);
+
+const shift = (list: Interval[], by: number): Interval[] => list.map((i) => ({ start: i.start + by, end: i.end + by }));
+
 const fmt = (minutes: number): string =>
   `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`;
 
@@ -143,14 +168,14 @@ const dayDiff = (a: string, b: string): number => Math.round((Date.parse(`${b}T0
 
 // ───────────── Working time ─────────────
 
-/** Working intervals of one staff member on `date` before branch hours and busy time. */
+/** Hours of the work day that starts on `date` (may run past 1440), before branch hours and busy time. */
 export function staffWorkingIntervals(staff: StaffDayInput, date: string): Interval[] {
   let base: Interval[];
   if (staff.exception) {
-    const own = staff.exception.dayOff ? null : rangeToInterval(staff.exception);
+    const own = staff.exception.dayOff ? null : workInterval(staff.exception);
     base = own ? [own] : [];
   } else {
-    base = staff.shifts.map(rangeToInterval).filter((i): i is Interval => i !== null);
+    base = staff.shifts.map(workInterval).filter((i): i is Interval => i !== null);
   }
   for (const off of staff.timeOff) {
     if (!(off.startDate <= date && date <= off.endDate)) continue;
@@ -163,19 +188,39 @@ export function staffWorkingIntervals(staff: StaffDayInput, date: string): Inter
   return clean(base);
 }
 
-/** Free intervals of one staff member on `date` (branch hours, blocked periods and busy time applied). */
-export function staffFreeIntervals(staff: StaffDayInput, date: string, branchHours: TimeRange[] | null, blocked: Interval[] = []): Interval[] {
-  let free = staffWorkingIntervals(staff, date);
-  if (branchHours !== null) free = intersect(free, branchHours.map(rangeToInterval).filter((i): i is Interval => i !== null));
-  if (blocked.length > 0) free = subtract(free, blocked);
-  return subtract(free, staff.busy);
+/** Free intervals of one staff member around `input.date` (branch hours, holidays, blocked periods and busy time applied). */
+export function staffFreeIntervals(staff: StaffDayInput, input: Pick<DayAvailabilityInput, 'date' | 'branchHours' | 'holiday' | 'previousDay' | 'nextDay' | 'blocked'>): Interval[] {
+  const days = [
+    { offset: -1, work: staff.previous, day: input.previousDay },
+    { offset: 0, work: staff as AdjacentWork | undefined, day: { branchHours: input.branchHours, holiday: input.holiday } as DayAvailabilityInput['previousDay'] },
+    { offset: 1, work: staff.next, day: input.nextDay },
+  ];
+  let free: Interval[] = [];
+  let open: Interval[] = [];
+  for (const { offset, work, day } of days) {
+    const by = offset * DAY_MINUTES;
+    if (work && !day?.holiday) {
+      const own = { ...staff, shifts: work.shifts, exception: work.exception };
+      free.push(...shift(staffWorkingIntervals(own, addDays(input.date, offset)), by));
+    }
+    open.push(...shift((day?.branchHours ?? []).map(workInterval).filter((i): i is Interval => i !== null), by));
+  }
+  free = clean(free);
+  if (input.branchHours !== null) free = intersect(free, open);
+  // A few hours off at the start of a day also cut the shift that began the evening before.
+  for (const off of staff.timeOff) {
+    const window = off.startDate === off.endDate ? rangeToInterval(off) : null;
+    const offset = window ? dayDiff(input.date, off.startDate) : 0;
+    if (window && Math.abs(offset) <= 1) free = subtract(free, shift([window], offset * DAY_MINUTES));
+  }
+  return subtract(subtract(free, input.blocked ?? []), staff.busy);
 }
 
-/** A blocked period (instants) as minutes of the local business date, clipped to the day; null if it misses the day. */
-export function blockedIntervalOnDate(date: string, startsAt: Date, endsAt: Date): Interval | null {
+/** A blocked period (instants) as minutes of the local business date, clipped to the day (or to `until` minutes); null if it misses it. */
+export function blockedIntervalOnDate(date: string, startsAt: Date, endsAt: Date, until = DAY_MINUTES): Interval | null {
   const dayStart = Date.parse(toInstant(date, 0));
   const start = Math.max(0, Math.floor((startsAt.getTime() - dayStart) / 60_000));
-  const end = Math.min(DAY_MINUTES, Math.ceil((endsAt.getTime() - dayStart) / 60_000));
+  const end = Math.min(until, Math.ceil((endsAt.getTime() - dayStart) / 60_000));
   return end > start ? { start, end } : null;
 }
 
@@ -195,8 +240,8 @@ export function validateDayInput(input: DayAvailabilityInput): string[] {
 
 /**
  * Start times on a grid of `slotIntervalMinutes` from local midnight where at least one staff member is free for the
- * whole duration. Past dates, dates beyond the horizon and holidays have no slots. Today's slots start at least
- * `minLeadMinutes` after `now` (business time). Throws RangeError on invalid input.
+ * whole duration (a visit may end after midnight). Past dates and dates beyond the horizon have no slots; a holiday only
+ * keeps the end of the evening before. Slots start at least `minLeadMinutes` after `now` (business time). Throws RangeError on invalid input.
  */
 export function computeDayAvailability(input: DayAvailabilityInput): DayAvailability {
   const problems = validateDayInput(input);
@@ -205,26 +250,26 @@ export function computeDayAvailability(input: DayAvailabilityInput): DayAvailabi
   const ahead = dayDiff(today, input.date);
   if (ahead < 0) return { status: 'PAST_DATE', slots: [] };
   if (ahead > input.maxDaysAhead) return { status: 'BEYOND_HORIZON', slots: [] };
-  if (input.holiday) return { status: 'HOLIDAY', slots: [] };
 
-  const earliest = ahead === 0 ? businessMinutesNow(input.now) + input.minLeadMinutes : 0;
-  const free = input.staff.map((s) => ({ staffId: s.staffId, free: staffFreeIntervals(s, input.date, input.branchHours, input.blocked ?? []) }));
+  // Also across midnight: at 23:30 with an hour's notice, tomorrow starts at 00:30.
+  const earliest = businessMinutesNow(input.now) + input.minLeadMinutes - ahead * DAY_MINUTES;
+  const free = input.staff.map((s) => ({ staffId: s.staffId, free: staffFreeIntervals(s, input) }));
   const slots: Slot[] = [];
-  for (let start = 0; start + input.durationMinutes <= DAY_MINUTES; start += input.slotIntervalMinutes) {
+  for (let start = 0; start < DAY_MINUTES; start += input.slotIntervalMinutes) {
     if (start < earliest) continue;
     const end = start + input.durationMinutes;
     const staffIds = free.filter((s) => s.free.some((i) => i.start <= start && end <= i.end)).map((s) => s.staffId).sort();
     if (staffIds.length === 0) continue;
     slots.push({
       startTime: fmt(start),
-      endTime: fmt(end),
+      endTime: clockTime(end),
       startMinute: start,
       startsAt: toInstant(input.date, start),
       endsAt: toInstant(input.date, end),
       staffIds,
     });
   }
-  return { status: 'OPEN', slots };
+  return { status: input.holiday && slots.length === 0 ? 'HOLIDAY' : 'OPEN', slots };
 }
 
 /** Booking-time check (for P4): staff free for exactly this start time, or [] when the start is not offered. */

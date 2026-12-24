@@ -32,7 +32,8 @@ check('times: HH:mm to minutes; 24:00 only as an end time', () => {
   assert.equal(isValidShift({ weekday: 0, startTime: '24:00', endTime: '24:00' }), false);
   assert.equal(isValidShift({ weekday: 0, startTime: '9:00', endTime: '10:00' }), false, 'two-digit hours');
   assert.equal(isValidShift({ weekday: 0, startTime: '10:00', endTime: '10:00' }), false, 'empty range');
-  assert.equal(isValidShift({ weekday: 0, startTime: '22:00', endTime: '02:00' }), false, 'no overnight shifts');
+  assert.equal(isValidShift({ weekday: 0, startTime: '22:00', endTime: '02:00' }), true, 'ends after midnight');
+  assert.equal(isValidShift({ weekday: 0, startTime: '18:00', endTime: '10:00' }), false, 'swapped times are not a night shift');
   assert.equal(isValidShift({ weekday: 7, startTime: '10:00', endTime: '11:00' }), false, 'weekday 0..6');
   assert.equal(isValidShift({ weekday: -1, startTime: '10:00', endTime: '11:00' }), false);
 });
