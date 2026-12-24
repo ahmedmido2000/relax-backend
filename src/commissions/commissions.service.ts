@@ -7,6 +7,7 @@ import { ErrorCode } from '../common/error-codes.js';
 import { moneyToApi } from '../common/money.js';
 import { Prisma, type Commission } from '../generated/prisma/client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { assertInScope, branchScope, type BranchScope } from '../rbac/access.js';
 import { fromDbDate } from '../staff/staff-rules.js';
 import type {
   AdminCommissionDto,
@@ -27,6 +28,10 @@ export function earnedAtRange(q: CommissionRangeQueryDto): Prisma.DateTimeFilter
   };
 }
 
+/** Branch-scoped accountants see and pay the commissions of the specialists of their branches (same rule as the staff list). */
+export const scopedStaffWhere = (scope: BranchScope | undefined): { staff?: { branchId: { in: string[] } } } =>
+  scope === undefined || scope === 'ALL' ? {} : { staff: { branchId: { in: [...scope] } } };
+
 const bookingRef = (id: string) => id.slice(-6).toUpperCase();
 
 /**
@@ -40,10 +45,10 @@ export class CommissionsService {
     private readonly audit: AuditService,
   ) {}
 
-  async list(q: AdminCommissionQueryDto): Promise<AdminCommissionPageDto> {
+  async list(q: AdminCommissionQueryDto, scope?: BranchScope): Promise<AdminCommissionPageDto> {
     const page = q.page ?? 1;
     const pageSize = q.pageSize ?? 50;
-    const where: Prisma.CommissionWhereInput = { staffId: q.staffId, status: q.status, earnedAt: earnedAtRange(q) };
+    const where: Prisma.CommissionWhereInput = { staffId: q.staffId, status: q.status, earnedAt: earnedAtRange(q), ...scopedStaffWhere(scope) };
     const [total, rows] = await Promise.all([
       this.prisma.commission.count({ where }),
       this.prisma.commission.findMany({ where, orderBy: [{ earnedAt: 'desc' }, { id: 'desc' }], skip: (page - 1) * pageSize, take: pageSize }),
@@ -52,8 +57,8 @@ export class CommissionsService {
     return { items: rows.map((r) => toAdminDto(r, bookings.get(r.bookingId), staffNames.get(r.staffId) ?? null)), total, page, pageSize };
   }
 
-  async summary(q: CommissionRangeQueryDto): Promise<CommissionSummaryDto[]> {
-    const rows = await this.prisma.commission.findMany({ where: { earnedAt: earnedAtRange(q) }, select: { staffId: true, amount: true, status: true } });
+  async summary(q: CommissionRangeQueryDto, scope?: BranchScope): Promise<CommissionSummaryDto[]> {
+    const rows = await this.prisma.commission.findMany({ where: { earnedAt: earnedAtRange(q), ...scopedStaffWhere(scope) }, select: { staffId: true, amount: true, status: true } });
     const totals = new Map<string, { earned: Prisma.Decimal; paid: Prisma.Decimal; count: number }>();
     for (const r of rows) {
       const t = totals.get(r.staffId) ?? { earned: new Prisma.Decimal(0), paid: new Prisma.Decimal(0), count: 0 };
@@ -77,7 +82,12 @@ export class CommissionsService {
 
   /** EARNED -> PAID once; a second payment (also a concurrent one) is COMMISSION_ALREADY_PAID (409). */
   async pay(actor: AuthUser, id: string, now: Date = new Date()): Promise<AdminCommissionDto> {
+    const scope = branchScope(actor.access, 'commissions:pay');
     await this.prisma.$transaction(async (tx) => {
+      if (scope !== 'ALL') {
+        const c = await tx.commission.findUnique({ where: { id }, select: { staff: { select: { branchId: true } } } });
+        if (c) assertInScope(scope, c.staff.branchId);
+      }
       const changed = await tx.commission.updateMany({
         where: { id, status: 'EARNED' },
         data: { status: 'PAID', paidAt: now, paidByUserId: actor.id, updatedAt: now },

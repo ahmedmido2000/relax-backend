@@ -14,6 +14,7 @@ import { lockCustomer, pointsBalance, pointsToSar } from '../wallet/ledgers.js';
 import { PaymentsService } from '../payments/payments.service.js';
 import { MAX_ORDER_AMOUNT_SAR, validateMoney } from '../pricing/pricing-engine.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { assertInScope, branchScope, inScope, type BranchScope } from '../rbac/access.js';
 import { fromDbDate } from '../staff/staff-rules.js';
 import type { AdminCreateBookingDto } from '../bookings/dto/booking.dto.js';
 import type { AddOrderItemDto, AdminCheckoutOrderDto, CheckoutOrderDto, CreditNoteInputDto, OrderDiscountDto, OrderDto, OrderPointsDto, OrderQueryDto, PayOrderDto } from './orders.dto.js';
@@ -76,6 +77,7 @@ export class OrdersService {
   }
 
   async adminCheckout(actor: AuthUser, dto: AdminCheckoutOrderDto, now: Date = new Date()): Promise<OrderDto> {
+    for (const item of dto.items) assertInScope(branchScope(actor.access, 'bookings:create'), item.branchId);
     const customerId = await this.bookings.resolveAdminCustomer(actor, { customerId: dto.customerId, newCustomer: dto.newCustomer, source: dto.source });
     for (const item of dto.items) {
       if (item.overrideAvailability && !item.staffId) {
@@ -99,9 +101,11 @@ export class OrdersService {
     if (dto.overrideAvailability && !dto.staffId) {
       throw new AppException(ErrorCode.VALIDATION_FAILED, HttpStatus.BAD_REQUEST, { fields: [{ field: 'staffId', errors: ['requiredWithOverrideAvailability'] }] });
     }
+    const scope = branchScope(actor.access, 'bookings:create');
+    assertInScope(scope, dto.branchId);
     const afterCommit: (() => Promise<void>)[] = [];
     await this.prisma.$transaction(async (tx) => {
-      const order = await this.lockOrder(tx, id);
+      const order = await this.lockOrder(tx, id, scope);
       if (order.invoiceNumber !== null) throw new AppException(ErrorCode.ORDER_INVOICE_ALREADY_ISSUED, HttpStatus.CONFLICT);
       await tx.$queryRaw`SELECT id FROM users WHERE id = ${order.customerId} FOR UPDATE`;
       const b = await this.createItem(tx, actor, order.customerId, id, order.source, dto.confirm, { ...dto, source: order.source }, afterCommit, now);
@@ -124,32 +128,34 @@ export class OrdersService {
 
   // ───────────── Read ─────────────
 
-  async list(q: OrderQueryDto): Promise<OrderDto[]> {
-    const where: Prisma.OrderWhereInput = { ...(q.customerId ? { customerId: q.customerId } : {}), ...(q.number ? { number: q.number - ORDER_NUMBER_OFFSET } : {}) };
+  /** `scope`: a branch-scoped caller sees only orders with a visit in her branches, and only those visits. */
+  async list(q: OrderQueryDto, scope?: BranchScope): Promise<OrderDto[]> {
+    const where: Prisma.OrderWhereInput = { ...scopedOrderWhere(scope), ...(q.customerId ? { customerId: q.customerId } : {}), ...(q.number ? { number: q.number - ORDER_NUMBER_OFFSET } : {}) };
     if (q.status) {
-      const ids = [...(await this.statuses(where))].filter(([, st]) => st === q.status).map(([id]) => id);
+      const ids = [...(await this.statuses(where, scope))].filter(([, st]) => st === q.status).map(([id]) => id);
       where.id = { in: ids };
     }
     const rows = await this.prisma.order.findMany({ where, orderBy: { createdAt: 'desc' }, take: 100, include: orderInclude });
-    return this.toDtos(rows);
+    return this.toDtos(rows, scope);
   }
 
   /** Dashboard tabs: how many orders are in each status (status comes from the visits, so it is computed). */
-  async counts(): Promise<Record<OrderDto['status'] | 'ALL', number>> {
+  async counts(scope?: BranchScope): Promise<Record<OrderDto['status'] | 'ALL', number>> {
     const out = { ALL: 0, UNPAID: 0, PARTIALLY_PAID: 0, PAID: 0, CANCELLED: 0 };
-    for (const st of (await this.statuses({})).values()) { out.ALL++; out[st]++; }
+    for (const st of (await this.statuses(scopedOrderWhere(scope), scope)).values()) { out.ALL++; out[st]++; }
     return out;
   }
 
-  private async statuses(where: Prisma.OrderWhereInput): Promise<Map<string, OrderDto['status']>> {
-    const rows = await this.prisma.order.findMany({ where, select: { id: true, bookings: { select: { status: true, totalPayable: true, paidAmount: true } } } });
-    return new Map(rows.map((o) => [o.id, orderStatusOf(o.bookings).status]));
+  private async statuses(where: Prisma.OrderWhereInput, scope?: BranchScope): Promise<Map<string, OrderDto['status']>> {
+    const rows = await this.prisma.order.findMany({ where, select: { id: true, bookings: { select: { status: true, totalPayable: true, paidAmount: true, branchId: true } } } });
+    return new Map(rows.map((o) => [o.id, orderStatusOf(visitsInScope(o.bookings, scope)).status]));
   }
 
-  async get(id: string): Promise<OrderDto> {
+  async get(id: string, scope?: BranchScope): Promise<OrderDto> {
     const row = await this.prisma.order.findUnique({ where: { id }, include: orderInclude });
     if (!row) throw orderNotFound();
-    return (await this.toDtos([row]))[0]!;
+    assertAnyVisitInScope(row.bookings, scope);
+    return (await this.toDtos([row], scope))[0]!;
   }
 
   async listOwn(customerId: string): Promise<OrderDto[]> {
@@ -173,7 +179,7 @@ export class OrdersService {
     const amount = moneyFromApi(dto.amount);
     const reference = dto.reference?.trim() || null;
     const events = await this.prisma.$transaction(async (tx) => {
-      await this.lockOrder(tx, id);
+      await this.lockOrder(tx, id, branchScope(actor.access, 'payments:confirm'));
       const ids = (await tx.booking.findMany({ where: { orderId: id }, select: { id: true }, orderBy: { id: 'asc' } })).map((b) => b.id);
       const locked = [];
       for (const bookingId of ids) locked.push(await this.payments.lock(tx, bookingId)); // id order: no deadlocks
@@ -208,7 +214,7 @@ export class OrdersService {
    */
   async payWithPoints(actor: AuthUser, id: string, dto: OrderPointsDto, now: Date = new Date()): Promise<OrderDto> {
     await this.prisma.$transaction(async (tx) => {
-      const order = await this.lockOrder(tx, id);
+      const order = await this.lockOrder(tx, id, branchScope(actor.access, 'payments:confirm'));
       const ids = (await tx.booking.findMany({ where: { orderId: id }, select: { id: true }, orderBy: { id: 'asc' } })).map((b) => b.id);
       const locked = [];
       for (const bookingId of ids) locked.push(await this.payments.lock(tx, bookingId));
@@ -272,7 +278,7 @@ export class OrdersService {
     const amount = moneyFromApi(dto.amount);
     const reason = dto.reason.trim();
     await this.prisma.$transaction(async (tx) => {
-      const order = await this.lockOrder(tx, id);
+      const order = await this.lockOrder(tx, id, branchScope(actor.access, 'payments:confirm'));
       if (order.invoiceNumber !== null) throw new AppException(ErrorCode.ORDER_INVOICE_ALREADY_ISSUED, HttpStatus.CONFLICT);
       const ids = (await tx.booking.findMany({ where: { orderId: id }, select: { id: true }, orderBy: { id: 'asc' } })).map((b) => b.id);
       const locked = [];
@@ -313,7 +319,7 @@ export class OrdersService {
   /** One invoice per order, numbered on its own sequence. Issued once; after that the order is locked. */
   async issueInvoice(actor: AuthUser, id: string, now: Date = new Date()): Promise<OrderDto> {
     await this.prisma.$transaction(async (tx) => {
-      const order = await this.lockOrder(tx, id);
+      const order = await this.lockOrder(tx, id, branchScope(actor.access, 'payments:confirm'));
       if (order.invoiceNumber !== null) throw new AppException(ErrorCode.ORDER_INVOICE_ALREADY_ISSUED, HttpStatus.CONFLICT);
       // One invoice number at a time across all orders (transaction-scoped advisory lock).
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('order_invoice_number'))`;
@@ -334,7 +340,7 @@ export class OrdersService {
     }
     const amount = moneyFromApi(dto.amount);
     await this.prisma.$transaction(async (tx) => {
-      const order = await this.lockOrder(tx, id);
+      const order = await this.lockOrder(tx, id, branchScope(actor.access, 'payments:confirm'));
       if (order.invoiceNumber === null || order.invoiceTotal === null) throw new AppException(ErrorCode.ORDER_INVOICE_NOT_ISSUED, HttpStatus.CONFLICT);
       const earlier = sumAmounts(await tx.creditNote.findMany({ where: { orderId: id }, select: { amount: true } }));
       const room = order.invoiceTotal.sub(earlier);
@@ -345,13 +351,20 @@ export class OrdersService {
     return this.get(id);
   }
 
-  private async lockOrder(tx: Tx, id: string) {
+  /** Changes to a whole order (money, invoice, new visit) need every one of its visits in the caller's branches. */
+  private async lockOrder(tx: Tx, id: string, scope?: BranchScope) {
     const rows = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM orders WHERE id = ${id} FOR UPDATE`;
     if (rows.length === 0) throw orderNotFound();
+    if (scope !== undefined && scope !== 'ALL') {
+      const visits = await tx.booking.findMany({ where: { orderId: id }, select: { branchId: true } });
+      assertAnyVisitInScope(visits, scope);
+      for (const v of visits) assertInScope(scope, v.branchId);
+    }
     return tx.order.findUniqueOrThrow({ where: { id } });
   }
 
-  private async toDtos(rows: OrderRow[]): Promise<OrderDto[]> {
+  private async toDtos(all: OrderRow[], scope?: BranchScope): Promise<OrderDto[]> {
+    const rows = all.map((o) => ({ ...o, bookings: visitsInScope(o.bookings, scope), hiddenVisits: o.bookings.length - visitsInScope(o.bookings, scope).length }));
     const customerIds = [...new Set(rows.map((r) => r.customerId))];
     const bookingIds = rows.flatMap((r) => r.bookings.map((b) => b.id));
     const [users, payments] = await Promise.all([
@@ -372,6 +385,7 @@ export class OrdersService {
         source: o.source,
         createdAt: o.createdAt.toISOString(),
         status,
+        hiddenVisits: o.hiddenVisits,
         totals: { total: moneyToApi(total), paid: moneyToApi(paid), outstanding: moneyToApi(outstanding), credited: moneyToApi(credited) },
         bookings: o.bookings.map((b) => ({
           id: b.id, serviceNameAr: b.serviceNameAr, date: fromDbDate(b.date), startTime: b.startTime, status: b.status,
@@ -387,6 +401,20 @@ export class OrdersService {
     });
   }
 }
+
+/** The visits a branch-scoped caller may see (all of them for everyone else). */
+export function visitsInScope<T extends { branchId: string }>(visits: T[], scope: BranchScope | undefined): T[] {
+  return visits.filter((v) => inScope(scope, v.branchId));
+}
+
+/** 403 unless at least one visit of the order is in the caller's branches. */
+export function assertAnyVisitInScope(visits: { branchId: string }[], scope: BranchScope | undefined): void {
+  if (scope === undefined || scope === 'ALL') return;
+  if (visitsInScope(visits, scope).length === 0) assertInScope(scope, null);
+}
+
+const scopedOrderWhere = (scope: BranchScope | undefined): Prisma.OrderWhereInput =>
+  scope === undefined || scope === 'ALL' ? {} : { bookings: { some: { branchId: { in: [...scope] } } } };
 
 /** Splits an amount over open balances in the given order (oldest visit first); never more than each balance. */
 export function allocateOldestFirst(open: { id: string; open: Prisma.Decimal }[], amount: Prisma.Decimal): { id: string; amount: Prisma.Decimal }[] {

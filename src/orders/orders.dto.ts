@@ -78,6 +78,8 @@ export interface OrderDto {
   /** All sums are computed by the server from the order's bookings. */
   totals: { total: number; paid: number; outstanding: number; credited: number };
   bookings: OrderBookingDto[];
+  /** Visits of this order in branches the caller may not see (0 for everyone without a branch limit). Totals leave them out. */
+  hiddenVisits: number;
   payments: OrderPaymentDto[];
   invoice: { number: number; issuedAt: string; total: number } | null;
   creditNotes: CreditNoteDto[];

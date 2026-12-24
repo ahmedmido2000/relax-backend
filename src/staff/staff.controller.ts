@@ -22,9 +22,9 @@ import {
   type StaffScheduleDto,
   type TimeOffDto,
 } from './staff-schedule.service.js';
-import { StaffService, type StaffAdminDto } from './staff.service.js';
+import { StaffService, type StaffAdminDto, type StaffNameDto } from './staff.service.js';
 import { Permissions } from '../rbac/permissions.decorator.js';
-import { assertInScope, branchScope } from '../rbac/access.js';
+import { assertInScope, branchScope, hasPermission } from '../rbac/access.js';
 import type { PermissionKey } from '../rbac/permissions.js';
 
 /**
@@ -58,6 +58,17 @@ export class StaffController {
   @ApiValidationError()
   list(@CurrentUser() actor: AuthUser, @Query() q: StaffListQueryDto): Promise<StaffAdminDto[]> {
     return this.staff.list(q, branchScope(actor.access, 'staff:read'));
+  }
+
+  /** Names for pickers and tables of roles that work with bookings or commissions: no contact details, no rates. */
+  @Permissions('staff:read', 'bookings:read', 'commissions:read')
+  @Get('names')
+  @ApiOkResponse({ description: 'id, nameAr, branchId, active, serviceIds' })
+  names(@CurrentUser() actor: AuthUser): Promise<StaffNameDto[]> {
+    const scopes = (['staff:read', 'bookings:read', 'commissions:read'] as const)
+      .filter((p) => hasPermission(actor.access, p))
+      .map((p) => branchScope(actor.access, p));
+    return this.staff.names(scopes.includes('ALL') ? 'ALL' : [...new Set(scopes.flat())]);
   }
 
   @Permissions('staff:read')

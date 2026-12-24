@@ -6,7 +6,7 @@ import { Permissions } from '../rbac/permissions.decorator.js';
 import { BlockedPeriodsService } from './blocked-periods.service.js';
 import { BlockedPeriodDto, BlockedPeriodListQueryDto, CreateBlockedPeriodDto, CreatedBlockedPeriodDto } from './dto/blocked-period.dto.js';
 
-/** Blocked periods (closures with exact times) for one branch or all branches. Same permissions as holidays. */
+/** Blocked periods (closures with exact times) for one branch or all branches. Changes need the holidays permissions. */
 @ApiTags('holidays')
 @Roles('ADMIN')
 @ApiAuthErrors()
@@ -14,7 +14,8 @@ import { BlockedPeriodDto, BlockedPeriodListQueryDto, CreateBlockedPeriodDto, Cr
 export class BlockedPeriodsController {
   constructor(private readonly periods: BlockedPeriodsService) {}
 
-  @Permissions('holidays:read')
+  // Anyone who reads bookings also needs to see why a time is closed.
+  @Permissions('holidays:read', 'bookings:read')
   @Get()
   @ApiOkResponse({ type: [BlockedPeriodDto] })
   @ApiValidationError()

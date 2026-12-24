@@ -7,7 +7,9 @@ import { AuditService } from '../audit/audit.service.js';
 import { AppException } from '../common/app.exception.js';
 import { ErrorCode } from '../common/error-codes.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { branchScope, type BranchScope } from '../rbac/access.js';
 import { sniffImage } from '../site/uploads.js';
+import { assertAnyVisitInScope, visitsInScope } from './orders.service.js';
 
 /** Max size of an order document. */
 export const MAX_ORDER_DOCUMENT_BYTES = 10 * 1024 * 1024;
@@ -48,22 +50,28 @@ export function cleanFileName(name: string | undefined, ext: string): string {
 export class OrderLogService {
   constructor(private readonly prisma: PrismaService, private readonly audit: AuditService) {}
 
-  private async order(id: string) {
-    const o = await this.prisma.order.findUnique({ where: { id }, select: { id: true, bookings: { select: { id: true } }, payments: { select: { id: true } } } });
+  private async order(id: string, scope: BranchScope | undefined) {
+    const o = await this.prisma.order.findUnique({ where: { id }, select: { id: true, bookings: { select: { id: true, branchId: true } }, payments: { select: { id: true, bookingId: true } } } });
     if (!o) throw new AppException(ErrorCode.ORDER_NOT_FOUND, HttpStatus.NOT_FOUND);
-    return o;
+    assertAnyVisitInScope(o.bookings, scope);
+    const bookings = visitsInScope(o.bookings, scope);
+    const visible = new Set(bookings.map((b) => b.id));
+    return { id: o.id, bookings, payments: o.payments.filter((p) => visible.has(p.bookingId)), partial: bookings.length < o.bookings.length };
   }
 
-  /** Everything that happened to the order and its visits, newest first. */
-  async log(id: string): Promise<OrderLogDto> {
-    const o = await this.order(id);
+  /**
+   * Everything that happened to the order and its visits, newest first. A branch-scoped caller gets the visits of her
+   * branches only; when the order also has visits elsewhere, order-level entries (which carry whole-order amounts) are left out.
+   */
+  async log(id: string, scope?: BranchScope): Promise<OrderLogDto> {
+    const o = await this.order(id, scope);
     const bookingIds = o.bookings.map((b) => b.id);
-    const links = await this.prisma.paymentLink.findMany({ where: { OR: [{ orderId: id }, { bookingId: { in: bookingIds } }] }, select: { id: true } });
+    const links = await this.prisma.paymentLink.findMany({ where: { OR: [...(o.partial ? [] : [{ orderId: id }]), { bookingId: { in: bookingIds } }] }, select: { id: true } });
     const paymentIds = [...new Set([...o.payments.map((p) => p.id), ...(await this.prisma.payment.findMany({ where: { bookingId: { in: bookingIds } }, select: { id: true } })).map((p) => p.id)])];
     const [audits, notifications, notes, documents] = await Promise.all([
       this.prisma.auditLog.findMany({
         where: { OR: [
-          { entityType: 'ORDER', entityId: id },
+          ...(o.partial ? [] : [{ entityType: 'ORDER' as const, entityId: id }]),
           { entityType: 'BOOKING', entityId: { in: bookingIds } },
           { entityType: 'PAYMENT', entityId: { in: paymentIds } },
           { entityType: 'PAYMENT_LINK', entityId: { in: links.map((l) => l.id) } },
@@ -92,16 +100,18 @@ export class OrderLogService {
   }
 
   async addNote(actor: AuthUser, id: string, body: string): Promise<OrderLogDto> {
-    await this.order(id);
+    const scope = branchScope(actor.access, 'bookings:update');
+    await this.order(id, scope);
     await this.prisma.$transaction(async (tx) => {
       const n = await tx.orderNote.create({ data: { orderId: id, authorUserId: actor.id, body: body.trim() } });
       await this.audit.record(tx, { actorUserId: actor.id, action: 'ORDER_NOTE_ADDED', entityType: 'ORDER', entityId: id, after: { noteId: n.id } });
     });
-    return this.log(id);
+    return this.log(id, scope);
   }
 
   async addDocument(actor: AuthUser, id: string, file: { buffer: Buffer; originalname?: string } | undefined): Promise<OrderLogDto> {
-    await this.order(id);
+    const scope = branchScope(actor.access, 'bookings:update');
+    await this.order(id, scope);
     const buf = file?.buffer;
     if (!buf?.length || buf.length > MAX_ORDER_DOCUMENT_BYTES) throw new AppException(ErrorCode.UPLOAD_INVALID_FILE, HttpStatus.BAD_REQUEST, { maxBytes: MAX_ORDER_DOCUMENT_BYTES });
     const kind = sniffDocument(buf);
@@ -116,10 +126,11 @@ export class OrderLogService {
       });
       await this.audit.record(tx, { actorUserId: actor.id, action: 'ORDER_DOCUMENT_ADDED', entityType: 'ORDER', entityId: id, after: { documentId: d.id } });
     });
-    return this.log(id);
+    return this.log(id, scope);
   }
 
-  async readDocument(id: string, documentId: string): Promise<{ fileName: string; contentType: string; data: Buffer }> {
+  async readDocument(id: string, documentId: string, scope?: BranchScope): Promise<{ fileName: string; contentType: string; data: Buffer }> {
+    await this.order(id, scope);
     const d = await this.prisma.orderDocument.findFirst({ where: { id: documentId, orderId: id } });
     if (!d) throw new AppException(ErrorCode.NOT_FOUND, HttpStatus.NOT_FOUND);
     return { fileName: d.fileName, contentType: d.contentType, data: await readFile(path.join(privateUploadsDir(), 'orders', d.storedName)) };

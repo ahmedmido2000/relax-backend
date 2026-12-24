@@ -14,6 +14,7 @@ import {
   MyCommissionDto,
 } from './dto/commission.dto.js';
 import { CommissionsService } from './commissions.service.js';
+import { branchScope } from '../rbac/access.js';
 import { Permissions } from '../rbac/permissions.decorator.js';
 
 /** W2-F3: admin commission ledger and payouts. */
@@ -28,16 +29,16 @@ export class CommissionsController {
   @Get()
   @ApiOkResponse({ type: AdminCommissionPageDto })
   @ApiValidationError()
-  list(@Query() query: AdminCommissionQueryDto): Promise<AdminCommissionPageDto> {
-    return this.commissions.list(query);
+  list(@CurrentUser() user: AuthUser, @Query() query: AdminCommissionQueryDto): Promise<AdminCommissionPageDto> {
+    return this.commissions.list(query, branchScope(user.access, 'commissions:read'));
   }
 
   @Permissions('commissions:read')
   @Get('summary')
   @ApiOkResponse({ type: [CommissionSummaryDto] })
   @ApiValidationError()
-  summary(@Query() query: CommissionRangeQueryDto): Promise<CommissionSummaryDto[]> {
-    return this.commissions.summary(query);
+  summary(@CurrentUser() user: AuthUser, @Query() query: CommissionRangeQueryDto): Promise<CommissionSummaryDto[]> {
+    return this.commissions.summary(query, branchScope(user.access, 'commissions:read'));
   }
 
   @Permissions('commissions:pay')
@@ -93,16 +94,16 @@ export class CommissionPeriodsController {
 
   @Permissions('commissions:read')
   @Get()
-  list(): Promise<CommissionPeriodDto[]> {
-    return this.periods.list();
+  list(@CurrentUser() user: AuthUser): Promise<CommissionPeriodDto[]> {
+    return this.periods.list(branchScope(user.access, 'commissions:read'));
   }
 
   /** What closing [from, to] would freeze, without closing. */
   @Permissions('commissions:read')
   @Get('preview')
   @ApiValidationError()
-  preview(@Query() q: CloseCommissionPeriodDto) {
-    return this.periods.preview(q.from, q.to);
+  preview(@CurrentUser() user: AuthUser, @Query() q: CloseCommissionPeriodDto) {
+    return this.periods.preview(q.from, q.to, branchScope(user.access, 'commissions:read'));
   }
 
   /** Errors: COMMISSION_PERIOD_OVERLAP (409), INVALID_DATE_RANGE (400). */
@@ -115,8 +116,8 @@ export class CommissionPeriodsController {
 
   @Permissions('commissions:read')
   @Get('adjustments')
-  adjustments(@Query() q: AdjustmentsQueryDto): Promise<CommissionAdjustmentDto[]> {
-    return this.periods.listAdjustments(q.staffId);
+  adjustments(@CurrentUser() user: AuthUser, @Query() q: AdjustmentsQueryDto): Promise<CommissionAdjustmentDto[]> {
+    return this.periods.listAdjustments(q.staffId, branchScope(user.access, 'commissions:read'));
   }
 
   @Permissions('commissions:pay')
@@ -128,7 +129,7 @@ export class CommissionPeriodsController {
 
   @Permissions('commissions:read')
   @Get('upcoming')
-  upcoming(): Promise<UpcomingCommissionDto[]> {
-    return this.periods.upcoming();
+  upcoming(@CurrentUser() user: AuthUser): Promise<UpcomingCommissionDto[]> {
+    return this.periods.upcoming(branchScope(user.access, 'commissions:read'));
   }
 }

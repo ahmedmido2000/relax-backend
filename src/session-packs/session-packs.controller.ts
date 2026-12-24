@@ -4,6 +4,7 @@ import { IsBoolean, IsIn, IsInt, IsNumber, IsOptional, IsString, Max, MaxLength,
 import { CurrentUser, Roles, type AuthUser } from '../auth/auth.decorators.js';
 import { ApiAuthErrors, ApiValidationError } from '../common/swagger.js';
 import { Trim } from '../common/validation.js';
+import { branchScope } from '../rbac/access.js';
 import { Permissions } from '../rbac/permissions.decorator.js';
 import { SessionPacksService, type SessionPackDto, type SessionPlanDto } from './session-packs.service.js';
 
@@ -49,11 +50,11 @@ export class SessionPacksController {
   updatePlan(@CurrentUser() u: AuthUser, @Param('id') id: string, @Body() dto: UpdateSessionPlanDto): Promise<SessionPlanDto> { return this.packs.updatePlan(u, id, dto); }
 
   @Permissions('payments:read') @Get('session-packs')
-  list(@Query() q: PacksQueryDto): Promise<SessionPackDto[]> { return this.packs.packs(q); }
+  list(@CurrentUser() u: AuthUser, @Query() q: PacksQueryDto): Promise<SessionPackDto[]> { return this.packs.packs(q, undefined, u); }
 
   /** Packs of the booking's customer that can pay this booking now. */
   @Permissions('payments:read') @Get('session-packs/for-booking/:bookingId')
-  usable(@Param('bookingId') bookingId: string): Promise<SessionPackDto[]> { return this.packs.usableFor(bookingId); }
+  usable(@CurrentUser() u: AuthUser, @Param('bookingId') bookingId: string): Promise<SessionPackDto[]> { return this.packs.usableFor(bookingId, undefined, branchScope(u.access, 'payments:read')); }
 
   @Permissions('payments:confirm') @Post('session-packs') @ApiValidationError()
   sell(@CurrentUser() u: AuthUser, @Body() dto: SellSessionPackDto): Promise<SessionPackDto> { return this.packs.sell(u, dto); }

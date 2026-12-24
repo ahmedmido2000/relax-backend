@@ -55,6 +55,9 @@ export interface StaffAdminDto {
   updatedAt: string;
 }
 
+/** What roles without staff:read may know about the team. */
+export interface StaffNameDto { id: string; nameAr: string; branchId: string | null; active: boolean; serviceIds: string[] }
+
 /** The staff member's own view: their profile and read-only commission rate; no account internals. */
 export interface StaffSelfDto {
   id: string;
@@ -169,6 +172,11 @@ export class StaffService {
       orderBy: [{ active: 'desc' }, { nameAr: 'asc' }],
     });
     return rows.map(toStaffAdminDto);
+  }
+
+  async names(scope?: BranchScope): Promise<StaffNameDto[]> {
+    const rows = await this.list({}, scope);
+    return rows.map((r) => ({ id: r.id, nameAr: r.nameAr, branchId: r.branchId, active: r.active, serviceIds: r.serviceIds }));
   }
 
   /** W2-F4: the staff member's branch (null = none), or undefined when the staff member does not exist. */

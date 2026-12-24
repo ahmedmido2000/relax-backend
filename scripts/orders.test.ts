@@ -2,13 +2,23 @@
 import assert from 'node:assert/strict';
 import { Prisma } from '../src/generated/prisma/client.js';
 import { cleanFileName, decodeUploadName, sniffDocument } from '../src/orders/order-log.service.js';
-import { allocateOldestFirst, orderStatusOf, orderTotal, splitPoints, spreadDiscount } from '../src/orders/orders.service.js';
+import { AppException } from '../src/common/app.exception.js';
+import { allocateOldestFirst, assertAnyVisitInScope, orderStatusOf, orderTotal, splitPoints, spreadDiscount, visitsInScope } from '../src/orders/orders.service.js';
 
 const D = (v: number | string) => new Prisma.Decimal(v);
 const plain = (r: { id: string; amount: Prisma.Decimal }[]) => r.map((x) => [x.id, x.amount.toFixed(2)]);
 let passed = 0;
 const check = (name: string, fn: () => void) => { fn(); passed++; console.log(`  ok  ${name}`); };
 
+check('branch scope: only visits of the caller\'s branches; an order with none of them is refused', () => {
+  const visits = [{ id: 'a', branchId: 'jed' }, { id: 'b', branchId: 'ruh' }];
+  assert.deepEqual(visitsInScope(visits, ['jed']).map((v) => v.id), ['a']);
+  assert.equal(visitsInScope(visits, 'ALL').length, 2);
+  assert.equal(visitsInScope(visits, undefined).length, 2);
+  assert.doesNotThrow(() => assertAnyVisitInScope(visits, ['jed']));
+  assert.throws(() => assertAnyVisitInScope(visits, ['dmm']), (e) => e instanceof AppException);
+  assert.throws(() => assertAnyVisitInScope([], ['jed']), (e) => e instanceof AppException);
+});
 check('fills the oldest visit first, then the next', () => {
   assert.deepEqual(plain(allocateOldestFirst([{ id: 'a', open: D(100) }, { id: 'b', open: D(250) }], D(180))), [['a', '100.00'], ['b', '80.00']]);
 });

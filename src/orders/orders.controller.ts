@@ -9,6 +9,7 @@ import { CurrentUser, Roles, type AuthUser } from '../auth/auth.decorators.js';
 import { BookingsModule } from '../bookings/bookings.module.js';
 import { ApiAuthErrors } from '../common/swagger.js';
 import { PaymentsModule } from '../payments/payments.module.js';
+import { branchScope } from '../rbac/access.js';
 import { Permissions } from '../rbac/permissions.decorator.js';
 import { AddOrderItemDto, AdminCheckoutOrderDto, CheckoutOrderDto, CreditNoteInputDto, OrderDiscountDto, OrderPointsDto, OrderQueryDto, PayOrderDto, type OrderDto } from './orders.dto.js';
 import { OrdersService } from './orders.service.js';
@@ -28,7 +29,7 @@ export class OrdersController {
   /** The order's log: activity (audit of the order, its visits, payments and links), notifications, notes, documents. */
   @Permissions('bookings:read')
   @Get(':id/log')
-  log(@Param('id') id: string): Promise<OrderLogDto> { return this.logs.log(id); }
+  log(@CurrentUser() user: AuthUser, @Param('id') id: string): Promise<OrderLogDto> { return this.logs.log(id, branchScope(user.access, 'bookings:read')); }
 
   @Permissions('bookings:update')
   @Post(':id/notes')
@@ -44,8 +45,8 @@ export class OrdersController {
 
   @Permissions('bookings:read')
   @Get(':id/documents/:documentId')
-  async document(@Param('id') id: string, @Param('documentId') documentId: string, @Res() res: Response): Promise<void> {
-    const d = await this.logs.readDocument(id, documentId);
+  async document(@CurrentUser() user: AuthUser, @Param('id') id: string, @Param('documentId') documentId: string, @Res() res: Response): Promise<void> {
+    const d = await this.logs.readDocument(id, documentId, branchScope(user.access, 'bookings:read'));
     res.setHeader('Content-Type', d.contentType);
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Cache-Control', 'private, no-store');
@@ -55,16 +56,16 @@ export class OrdersController {
 
   @Permissions('bookings:read')
   @Get()
-  list(@Query() q: OrderQueryDto): Promise<OrderDto[]> { return this.orders.list(q); }
+  list(@CurrentUser() user: AuthUser, @Query() q: OrderQueryDto): Promise<OrderDto[]> { return this.orders.list(q, branchScope(user.access, 'bookings:read')); }
 
   /** Orders per status, for the dashboard tabs. */
   @Permissions('bookings:read')
   @Get('counts')
-  counts() { return this.orders.counts(); }
+  counts(@CurrentUser() user: AuthUser) { return this.orders.counts(branchScope(user.access, 'bookings:read')); }
 
   @Permissions('bookings:read')
   @Get(':id')
-  get(@Param('id') id: string): Promise<OrderDto> { return this.orders.get(id); }
+  get(@CurrentUser() user: AuthUser, @Param('id') id: string): Promise<OrderDto> { return this.orders.get(id, branchScope(user.access, 'bookings:read')); }
 
   /** Several visits for one customer in one transaction (all or nothing). */
   @Permissions('bookings:create')

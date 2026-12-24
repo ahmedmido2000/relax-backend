@@ -169,7 +169,7 @@ await check('routes and validation: ADMIN only with the holiday permissions; dat
   const r = new Reflector();
   const meta = (h: string, key: string) => r.getAllAndOverride(key, [(BlockedPeriodsController.prototype as unknown as Record<string, () => void>)[h]!, BlockedPeriodsController]);
   assert.deepEqual(Reflect.getMetadata(ROLES_KEY, BlockedPeriodsController), ['ADMIN']);
-  assert.deepEqual([meta('list', PERMISSIONS_KEY), meta('create', PERMISSIONS_KEY), meta('cancel', PERMISSIONS_KEY)], [['holidays:read'], ['holidays:create'], ['holidays:update']]);
+  assert.deepEqual([meta('list', PERMISSIONS_KEY), meta('create', PERMISSIONS_KEY), meta('cancel', PERMISSIONS_KEY)], [['holidays:read', 'bookings:read'], ['holidays:create'], ['holidays:update']]);
   const run = (v: unknown) => Promise.resolve().then(() => appValidationPipe.transform(v, { type: 'body', metatype: CreateBlockedPeriodDto as never }));
   const ok = { startDate: DATE, startTime: '13:00', endDate: DATE, endTime: '24:00' };
   await run(ok);

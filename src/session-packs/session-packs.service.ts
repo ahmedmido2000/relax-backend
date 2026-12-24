@@ -9,6 +9,7 @@ import { Prisma, type SessionPack, type SessionPlan } from '../generated/prisma/
 import { creditLoyaltyIfEarned } from '../loyalty/loyalty-earning.js';
 import { bookingPaymentStatus } from '../payments/payment-rules.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { assertInScope, branchScope, type BranchScope } from '../rbac/access.js';
 
 export interface SessionPlanDto { id: string; nameAr: string; serviceId: string; serviceNameAr: string | null; sessions: number; price: number; validityDays: number; active: boolean; perSession: number }
 export interface SessionPackDto {
@@ -26,6 +27,19 @@ const err = (code: (typeof ErrorCode)[keyof typeof ErrorCode], status: HttpStatu
 export class SessionPacksService {
   constructor(private readonly prisma: PrismaService, private readonly audit: AuditService) {}
 
+  /** Plans are sold in every branch, so changing them needs access to all branches. */
+  private assertAllBranches(actor: AuthUser): void {
+    if (branchScope(actor.access, 'payments:confirm') !== 'ALL') throw err(ErrorCode.BRANCH_SCOPE_FORBIDDEN, HttpStatus.FORBIDDEN);
+  }
+
+  /** A pack has no branch: a branch-scoped caller sees packs she sold and packs of customers with a booking in her branches. */
+  private async packInScopeWhere(actor: AuthUser | undefined, permission: 'payments:read' | 'payments:confirm'): Promise<Prisma.SessionPackWhereInput> {
+    const scope = branchScope(actor?.access, permission);
+    if (scope === 'ALL') return {};
+    const customers = await this.prisma.booking.findMany({ where: { branchId: { in: [...scope] } }, distinct: ['customerId'], select: { customerId: true } });
+    return { OR: [{ soldByUserId: actor!.id }, { customerId: { in: customers.map((c) => c.customerId) } }] };
+  }
+
   // ───── Plans ─────
 
   async plans(): Promise<SessionPlanDto[]> {
@@ -41,6 +55,7 @@ export class SessionPacksService {
   }
 
   async createPlan(actor: AuthUser, dto: { nameAr: string; serviceId: string; sessions: number; price: number; validityDays: number }): Promise<SessionPlanDto> {
+    this.assertAllBranches(actor);
     const service = await this.prisma.service.findUnique({ where: { id: dto.serviceId }, select: { nameAr: true } });
     if (!service) throw err(ErrorCode.SERVICE_NOT_FOUND, HttpStatus.NOT_FOUND);
     const row = await this.prisma.$transaction(async (tx) => {
@@ -53,6 +68,7 @@ export class SessionPacksService {
 
   /** Price, sessions and validity apply to future sales only (sold packs keep their snapshot). */
   async updatePlan(actor: AuthUser, id: string, dto: { nameAr?: string; sessions?: number; price?: number; validityDays?: number; active?: boolean }): Promise<SessionPlanDto> {
+    this.assertAllBranches(actor);
     const row = await this.prisma.$transaction(async (tx) => {
       const before = await tx.sessionPlan.findUnique({ where: { id } });
       if (!before) throw err(ErrorCode.SESSION_PLAN_NOT_FOUND, HttpStatus.NOT_FOUND);
@@ -65,9 +81,9 @@ export class SessionPacksService {
 
   // ───── Packs ─────
 
-  async packs(q: { customerId?: string }, now = new Date()): Promise<SessionPackDto[]> {
+  async packs(q: { customerId?: string }, now = new Date(), actor?: AuthUser): Promise<SessionPackDto[]> {
     const rows = await this.prisma.sessionPack.findMany({
-      where: { customerId: q.customerId }, orderBy: { createdAt: 'desc' }, take: 300,
+      where: { customerId: q.customerId, ...(await this.packInScopeWhere(actor, 'payments:read')) }, orderBy: { createdAt: 'desc' }, take: 300,
       include: { customer: { select: { name: true } }, uses: { orderBy: { createdAt: 'asc' } } },
     });
     return rows.map((r) => this.packDto(r, r.customer.name, r.uses, now));
@@ -112,6 +128,8 @@ export class SessionPacksService {
 
   /** Stops a pack (no more sessions can be used). Used sessions stay used; refunding the money is done outside. */
   async cancel(actor: AuthUser, id: string): Promise<SessionPackDto> {
+    const pack = await this.prisma.sessionPack.findFirst({ where: { id, ...(await this.packInScopeWhere(actor, 'payments:confirm')) }, select: { id: true } });
+    if (!pack) throw err(ErrorCode.SESSION_PACK_NOT_FOUND, HttpStatus.NOT_FOUND);
     await this.prisma.$transaction(async (tx) => {
       const changed = await tx.sessionPack.updateMany({ where: { id, cancelledAt: null }, data: { cancelledAt: new Date() } });
       if (changed.count !== 1) throw err(ErrorCode.SESSION_PACK_NOT_FOUND, HttpStatus.NOT_FOUND);
@@ -121,9 +139,10 @@ export class SessionPacksService {
   }
 
   /** Active packs of the booking's customer that can pay it (same service, sessions left, not expired). */
-  async usableFor(bookingId: string, now = new Date()): Promise<SessionPackDto[]> {
-    const b = await this.prisma.booking.findUnique({ where: { id: bookingId }, select: { customerId: true, serviceId: true, packageId: true } });
+  async usableFor(bookingId: string, now = new Date(), scope?: BranchScope): Promise<SessionPackDto[]> {
+    const b = await this.prisma.booking.findUnique({ where: { id: bookingId }, select: { customerId: true, serviceId: true, packageId: true, branchId: true } });
     if (!b) throw err(ErrorCode.BOOKING_NOT_FOUND, HttpStatus.NOT_FOUND);
+    assertInScope(scope, b.branchId);
     if (b.packageId) return [];
     return (await this.packs({ customerId: b.customerId }, now)).filter((p) => p.serviceId === b.serviceId && !p.cancelledAt && !p.expired && p.remaining > 0);
   }
@@ -138,6 +157,7 @@ export class SessionPacksService {
       await tx.$queryRaw`SELECT id FROM session_packs WHERE id = ${packId} FOR UPDATE`;
       const [b, pack] = await Promise.all([tx.booking.findUnique({ where: { id: bookingId } }), tx.sessionPack.findUnique({ where: { id: packId } })]);
       if (!b) throw err(ErrorCode.BOOKING_NOT_FOUND, HttpStatus.NOT_FOUND);
+      assertInScope(branchScope(actor.access, 'payments:confirm'), b.branchId);
       if (!pack) throw err(ErrorCode.SESSION_PACK_NOT_FOUND, HttpStatus.NOT_FOUND);
       const why =
         pack.customerId !== b.customerId ? 'OTHER_CUSTOMER'

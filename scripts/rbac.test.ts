@@ -20,6 +20,8 @@ import { ROLES_KEY, Roles, type AuthUser } from '../src/auth/auth.decorators.js'
 import { BookingsController, MyBookingsController, StaffBookingsController } from '../src/bookings/bookings.controller.js';
 import { BookingsService } from '../src/bookings/bookings.service.js';
 import { appValidationPipe } from '../src/common/validation.js';
+import { CommissionPeriodsService } from '../src/commissions/commission-periods.service.js';
+import { scopedStaffWhere } from '../src/commissions/commissions.service.js';
 import { CommissionsController, MyCommissionsController } from '../src/commissions/commissions.controller.js';
 import { Prisma } from '../src/generated/prisma/client.js';
 import { NotificationsService } from '../src/notifications/notifications.service.js';
@@ -245,7 +247,7 @@ await check('a/j. every ADMIN route has @Permissions, and a legacy admin (no ass
       assert.equal(await w.guard.canActivate(ctx(cls, m, admin('adm-root'))), true, `${name}.${m}`);
     }
   }
-  assert.equal(adminRoutes, 181, '1 gift-card summary route + 2 mail routes (status, test) + 14 order routes + 1 setup-status route + 6 delivery-zone routes + 5 campaign routes + 11 routes for session packs, abandoned carts, refunds report and services CSV + 6 work-schedule routes + 1 staff-alerts route + 6 commission-period routes + 6 customer-insight routes (overview, settings, duplicates, merge, export, import) + 4 payment-link routes (list, counts, create, cancel) + 7 order-stage routes (list, create, reorder, update, delete, booking stage, stage history) + 1 record-payment route + 4 WhatsApp routes + 1 booking-settings route + 1 service branch-price route + 2 notification-template routes + 3 team-member routes (create, activate, reset password) + 70 annotated F1–F7/W2 routes + 6 role routes + GET /users + 3 blocked-period routes + 8 site routes (contact reply added) + 11 dashboard routes (bookings 2, customers 5, reviews 1, content 1, reports 2)');
+  assert.equal(adminRoutes, 182, '1 staff-names route + 1 gift-card summary route + 2 mail routes (status, test) + 14 order routes + 1 setup-status route + 6 delivery-zone routes + 5 campaign routes + 11 routes for session packs, abandoned carts, refunds report and services CSV + 6 work-schedule routes + 1 staff-alerts route + 6 commission-period routes + 6 customer-insight routes (overview, settings, duplicates, merge, export, import) + 4 payment-link routes (list, counts, create, cancel) + 7 order-stage routes (list, create, reorder, update, delete, booking stage, stage history) + 1 record-payment route + 4 WhatsApp routes + 1 booking-settings route + 1 service branch-price route + 2 notification-template routes + 3 team-member routes (create, activate, reset password) + 70 annotated F1–F7/W2 routes + 6 role routes + GET /users + 3 blocked-period routes + 8 site routes (contact reply added) + 11 dashboard routes (bookings 2, customers 5, reviews 1, content 1, reports 2)');
 });
 
 await check('b. ACCOUNTANT: payments confirm/reject and commission payouts allowed; staff:update, roles and reviews denied', async () => {
@@ -292,6 +294,28 @@ await check('i. STAFF and CLIENT routes are untouched (no role lookup, no access
   // On an ADMIN route the AuthGuard already refuses other roles (403); the PermissionGuard does not decide for them.
   assert.equal(await w.guard.canActivate(ctx(PaymentsController, 'confirm', client)), true);
   await rejects(w.guard.canActivate(ctx(PaymentsController, 'confirm', undefined)), 'UNAUTHENTICATED', 401);
+});
+
+await check('staff names: CUSTOMER_SERVICE and ACCOUNTANT get names only (no phone, email or commission rate), limited to their branches', async () => {
+  const w = world();
+  for (const id of ['adm-cs', 'adm-acc']) {
+    const u = await enter(w, StaffController, 'names', admin(id));
+    const rows = await w.staffCtl.names(u);
+    assert.deepEqual(ids(rows), ['st-a', 'st-b', 'st-none'], id);
+    assert.deepEqual(Object.keys(rows[0]!).sort(), ['active', 'branchId', 'id', 'nameAr', 'serviceIds']);
+  }
+  assert.deepEqual(ids(await w.staffCtl.names(await enter(w, StaffController, 'names', admin('adm-bm')))), ['st-a'], 'branch manager: her branch only');
+});
+
+await check('commissions: an accountant of one branch sees, sums and pays her branch only; closing a period needs all branches', async () => {
+  const w = world();
+  w.db.tables.user!.push({ id: 'adm-acc-a', name: 'محاسبة فرع', role: 'ADMIN', active: true, createdAt: new Date() });
+  w.assign('adm-acc-a', 'ACCOUNTANT', 'br-a');
+  const scoped = scopedStaffWhere(branchScope((await enter(w, CommissionsController, 'list', admin('adm-acc-a'))).access, 'commissions:read'));
+  assert.deepEqual(scoped, { staff: { branchId: { in: ['br-a'] } } });
+  assert.deepEqual(scopedStaffWhere(branchScope((await enter(w, CommissionsController, 'list', admin('adm-acc'))).access, 'commissions:read')), {}, 'no branch = no filter');
+  const actor = await enter(w, CommissionsController, 'pay', admin('adm-acc-a'));
+  await rejects(new CommissionPeriodsService(w.db as never, w.audit).close(actor, '2026-10-01', '2026-10-31'), 'BRANCH_SCOPE_FORBIDDEN', 403);
 });
 
 await check('deny by default: an ADMIN-only route without @Permissions is for full administrators only', async () => {
