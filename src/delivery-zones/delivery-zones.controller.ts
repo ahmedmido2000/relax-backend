@@ -32,9 +32,6 @@ export class DeliveryZonesController {
   @Permissions('branches:read') @Get()
   list(): Promise<DeliveryZoneDto[]> { return this.zones.list(); }
 
-  @Permissions('branches:read') @Get('map-config')
-  mapConfig() { return this.zones.mapConfig(); }
-
   @Permissions('branches:read') @Get('check')
   check(@Query() q: CheckDto) { return this.zones.check(q.branchId, q.lat, q.lng); }
 

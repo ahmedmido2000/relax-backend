@@ -1,5 +1,4 @@
 import { HttpStatus, Injectable } from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
 import { AuditService } from '../audit/audit.service.js';
 import type { AuthUser } from '../auth/auth.decorators.js';
 import { AppException } from '../common/app.exception.js';
@@ -26,14 +25,7 @@ export async function zoneFeeFor(db: Db, branchId: string, lat: number | null | 
 
 @Injectable()
 export class DeliveryZonesService {
-  constructor(private readonly prisma: PrismaService, private readonly audit: AuditService, private readonly config: ConfigService) {}
-
-  /** Map settings for the dashboard: provider and the browser key (a public, referrer-restricted key by design). */
-  mapConfig(): { provider: string | null; apiKey: string | null } {
-    const provider = this.config.get<string>('MAPS_PROVIDER')?.trim() || null;
-    const apiKey = this.config.get<string>('MAPS_API_KEY')?.trim() || null;
-    return { provider: provider && apiKey ? provider : null, apiKey: provider && apiKey ? apiKey : null };
-  }
+  constructor(private readonly prisma: PrismaService, private readonly audit: AuditService) {}
 
   private dto(z: DeliveryZone): DeliveryZoneDto {
     return { id: z.id, nameAr: z.nameAr, branchId: z.branchId, fee: moneyToApi(z.fee), polygon: cleanRing(z.polygon) ?? [], active: z.active };
