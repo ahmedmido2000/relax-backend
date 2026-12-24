@@ -40,7 +40,7 @@ function fakeTx(paid: number, sessionPaid = 0) {
       update: async ({ data }: { data: { refundedAmount: Prisma.Decimal } }) => Object.assign(booking, data),
     },
     payment: {
-      findMany: async () => (sessionPaid > 0 ? [{ amount: D(sessionPaid) }] : []),
+      findMany: async ({ where }: { where: { method: string } }) => (where.method === 'SESSION_PACK' && sessionPaid > 0 ? [{ amount: D(sessionPaid) }] : []),
     },
     sessionPackUse: {
       findMany: async () => uses.filter((u) => u.reversedAt === null),
@@ -60,37 +60,37 @@ function fakeTx(paid: number, sessionPaid = 0) {
 
 await check('refundCancelledBooking: a prepaid session goes back to its pack; only the money part is refunded (minus the fee)', async () => {
   const w = fakeTx(500, 300); // 300 paid with a session, 200 in cash
-  const refunded = await refundCancelledBooking(w.tx, w.audit, 'bk-1', 50, 'cust-1');
+  const { wallet: refunded } = await refundCancelledBooking(w.tx, w.audit, 'bk-1', 50, 'cust-1');
   assert.equal(refunded.toFixed(2), '100.00', '50% of the 200 cash part');
   assert.equal(w.packs[0]!.sessionsUsed, 0, 'session restored');
   assert.ok(w.uses[0]!.reversedAt instanceof Date);
   assert.equal(w.audits.filter((a) => a.action === 'SESSION_RESTORED').length, 1);
   const all = fakeTx(300, 300); // fully paid by a session, 100% fee: nothing to the wallet, the session still comes back
-  assert.equal((await refundCancelledBooking(all.tx, all.audit, 'bk-1', 100, 'cust-1')).toFixed(2), '0.00');
+  assert.equal((await refundCancelledBooking(all.tx, all.audit, 'bk-1', 100, 'cust-1')).wallet.toFixed(2), '0.00');
   assert.equal(all.wallet.length, 0);
   assert.equal(all.packs[0]!.sessionsUsed, 0);
 });
 
 await check('refundCancelledBooking: credits the wallet once, records the amount and an audit row', async () => {
   const w = fakeTx(349);
-  const first = await refundCancelledBooking(w.tx, w.audit, 'bk-1', 50, 'cust-1');
+  const { wallet: first } = await refundCancelledBooking(w.tx, w.audit, 'bk-1', 50, 'cust-1');
   assert.equal(first.toFixed(2), '174.50');
   assert.equal(w.wallet.length, 1);
   assert.equal(w.wallet[0]!.type, 'CREDIT_REFUND');
   assert.equal((w.wallet[0]!.amount as Prisma.Decimal).toFixed(2), '174.50');
   assert.equal(w.booking.refundedAmount?.toFixed(2), '174.50');
   assert.equal(w.audits[0]!.action, 'BOOKING_REFUNDED_TO_WALLET');
-  const again = await refundCancelledBooking(w.tx, w.audit, 'bk-1', 50, 'cust-1');
+  const { wallet: again } = await refundCancelledBooking(w.tx, w.audit, 'bk-1', 50, 'cust-1');
   assert.equal(again.toFixed(2), '0.00');
   assert.equal(w.wallet.length, 1, 'a booking is refunded at most once');
 });
 
 await check('refundCancelledBooking: nothing paid or a 100% fee writes nothing', async () => {
   const unpaid = fakeTx(0);
-  assert.equal((await refundCancelledBooking(unpaid.tx, unpaid.audit, 'bk-1', 0, null)).toFixed(2), '0.00');
+  assert.equal((await refundCancelledBooking(unpaid.tx, unpaid.audit, 'bk-1', 0, null)).wallet.toFixed(2), '0.00');
   assert.equal(unpaid.wallet.length, 0);
   const late = fakeTx(349);
-  assert.equal((await refundCancelledBooking(late.tx, late.audit, 'bk-1', 100, 'cust-1')).toFixed(2), '0.00');
+  assert.equal((await refundCancelledBooking(late.tx, late.audit, 'bk-1', 100, 'cust-1')).wallet.toFixed(2), '0.00');
   assert.equal(late.wallet.length, 0);
 });
 

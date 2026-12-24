@@ -606,7 +606,7 @@ model Booking {
   /// P5: sum of CONFIRMED payments and the derived payment status (separate from the booking status).
   paidAmount             Decimal              @default(0) @map("paid_amount") @db.Decimal(12, 2)
   paymentStatus          BookingPaymentStatus @default(UNPAID) @map("payment_status")
-  /// SAR returned to the wallet when the booking was cancelled (paid minus the fee). Null = nothing refunded.
+  /// SAR returned (wallet, card or Tabby) when the booking was cancelled (paid minus the fee). Null = nothing refunded.
   refundedAmount         Decimal?             @map("refunded_amount") @db.Decimal(12, 2)
   /// Dashboard: channel the booking came from, and the admin who entered it (null = the customer herself).
   source                 BookingSource        @default(WEBSITE)
@@ -632,6 +632,7 @@ model Booking {
   addons              BookingAddon[]
   payments            Payment[]
   refund              WalletTransaction?
+  gatewayRefunds      GatewayRefund[]
   couponRedemption    CouponRedemption?
   loyaltyTransactions LoyaltyTransaction[]
   review              Review?
@@ -713,6 +714,7 @@ model Payment {
 
   walletTransaction  WalletTransaction?
   loyaltyTransaction LoyaltyTransaction?
+  gatewayRefund      GatewayRefund?
 
   @@index([bookingId, status])
   @@index([status, createdAt])
@@ -1362,6 +1364,52 @@ enum PaymentLinkStatus {
   PENDING
   PAID
   CANCELLED
+}
+
+enum GatewayRefundStatus {
+  /// Not finished yet: still to be sent, or the provider is processing it. Retried by the jobs.
+  PENDING
+  /// The provider confirmed it.
+  SUCCEEDED
+  /// The provider refused it: the team retries, or credits the wallet instead.
+  FAILED
+  /// Refused by the provider and credited to the customer's wallet by the team.
+  TO_WALLET
+}
+
+/// Money of a cancelled booking going back to the card or Tabby account that paid it. Created in the cancelling
+/// transaction; the provider is called after the commit. One row per online payment (database-enforced).
+model GatewayRefund {
+  id               String              @id @default(cuid())
+  bookingId        String              @map("booking_id")
+  paymentId        String              @unique @map("payment_id")
+  customerId       String              @map("customer_id")
+  /// CARD (Tap) or TABBY.
+  method           String              @db.VarChar(10)
+  /// The provider's charge that is refunded (several visits of one order can share it).
+  chargeId         String              @map("charge_id")
+  amount           Decimal             @db.Decimal(12, 2)
+  status           GatewayRefundStatus @default(PENDING)
+  /// The provider's own refund id, once it has one.
+  providerRefundId String?             @unique @map("provider_refund_id")
+  /// Part of the idempotency key: raised only when the team retries a refused refund.
+  round            Int                 @default(1)
+  attempts         Int                 @default(0)
+  nextAttemptAt    DateTime            @default(now()) @map("next_attempt_at") @db.Timestamptz(3)
+  lastError        String?             @map("last_error") @db.VarChar(300)
+  /// Who cancelled the booking (null = the system).
+  createdByUserId  String?             @map("created_by_user_id")
+  completedAt      DateTime?           @map("completed_at") @db.Timestamptz(3)
+  createdAt        DateTime            @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime            @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  booking Booking @relation(fields: [bookingId], references: [id], onDelete: Restrict)
+  payment Payment @relation(fields: [paymentId], references: [id], onDelete: Restrict)
+
+  @@index([bookingId])
+  @@index([status, nextAttemptAt])
+  @@index([createdAt])
+  @@map("gateway_refunds")
 }
 
 /// A link the team sends so the customer pays a booking online (gateway: PAYMENT_GATEWAY). The amount is fixed by the

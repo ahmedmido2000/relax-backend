@@ -1,4 +1,4 @@
-import { GatewayError, GatewayRejectedError, type CreateChargeInput, type GatewayCharge, type PaymentGateway } from './payment-gateway.js';
+import { GatewayError, GatewayRejectedError, isRefusal, type CreateChargeInput, type GatewayCharge, type GatewayRefundResult, type PaymentGateway, type RefundInput } from './payment-gateway.js';
 
 interface TabbyPayment {
   id?: string;
@@ -7,7 +7,7 @@ interface TabbyPayment {
   currency?: string;
   order?: { reference_id?: string };
   captures?: { amount?: string }[];
-  refunds?: { amount?: string }[];
+  refunds?: { id?: string; amount?: string; reference_id?: string | null }[];
 }
 interface TabbySession {
   status?: string;
@@ -106,5 +106,32 @@ export class TabbyGateway implements PaymentGateway {
   async release(chargeId: string): Promise<void> {
     const { status } = await this.call('POST', `/payments/${chargeId}/close`);
     if (status !== 200) throw new GatewayError(`Tabby close -> ${status}`);
+  }
+
+  private async findRefund(i: RefundInput): Promise<GatewayRefundResult | null> {
+    const { status, json } = await this.call('GET', `/payments/${i.chargeId}`);
+    if (status !== 200) throw new GatewayError(`Tabby GET /payments -> ${status}`, status);
+    const hit = (json as TabbyPayment).refunds?.find((r) => r.reference_id === i.key);
+    return hit ? { status: 'SUCCEEDED', refundId: hit.id ?? null } : null;
+  }
+
+  /**
+   * Looks for this key on the payment before and after sending: Tabby does not document what a repeated reference_id
+   * answers, and an answer can be lost after the money moved.
+   */
+  async refund(i: RefundInput): Promise<GatewayRefundResult> {
+    if (!UUID.test(i.chargeId)) return { status: 'FAILED', refundId: null, reason: 'Tabby: invalid payment id' };
+    const before = await this.findRefund(i).catch((e: unknown) => {
+      if (e instanceof GatewayError && e.status === 404) return { status: 'FAILED' as const, refundId: null, reason: e.message };
+      throw e;
+    });
+    if (before) return before;
+    const { status, json } = await this.call('POST', `/payments/${i.chargeId}/refunds`, { amount: i.amount.toFixed(2), reference_id: i.key, reason: 'Booking cancelled' });
+    const after = await this.findRefund(i);
+    if (after) return after;
+    const why = (json as { error?: unknown }).error;
+    const message = `Tabby refund -> ${status}${typeof why === 'string' ? ` ${why}` : ''}`;
+    if (isRefusal(status)) return { status: 'FAILED', refundId: null, reason: message };
+    throw new GatewayError(message, status);
   }
 }

@@ -24,7 +24,7 @@ function cmp(a: any, b: any): number {
 export class FakePrisma {
   tables: Tables = {
     user: [], staff: [], staffService: [], staffWeeklyShift: [], staffScheduleException: [], staffTimeOff: [],
-    holiday: [], notification: [], auditLog: [], branch: [], service: [], booking: [], coupon: [], couponRedemption: [], automaticDiscount: [], loyaltyTransaction: [], loyaltySettings: [], walletTransaction: [], commission: [], blockedPeriod: [], serviceBranchPrice: [], orderStage: [], bookingStageChange: [], paymentLink: [], payment: [],
+    holiday: [], notification: [], auditLog: [], branch: [], service: [], booking: [], coupon: [], couponRedemption: [], automaticDiscount: [], loyaltyTransaction: [], loyaltySettings: [], walletTransaction: [], commission: [], blockedPeriod: [], serviceBranchPrice: [], orderStage: [], bookingStageChange: [], paymentLink: [], payment: [], gatewayRefund: [],
   };
 
   /** Relation resolvers used by where-filters and includes. */
@@ -36,6 +36,7 @@ export class FakePrisma {
     if (table === 'staffService' && key === 'service') return t.service.find((s) => s.id === row.serviceId) ?? null;
     if (table === 'user' && key === 'staff') return t.staff.find((s) => s.userId === row.id) ?? null;
     if (table === 'holiday' && key === 'branch') return row.branchId ? t.branch.find((b) => b.id === row.branchId) ?? null : null;
+    if ((table === 'gatewayRefund' || table === 'walletTransaction') && key === 'booking') return this.tables.booking!.find((b) => b.id === row.bookingId) ?? null;
     if (table === 'auditLog' && key === 'actor') return row.actorUserId ? t.user.find((u) => u.id === row.actorUserId) ?? null : null;
     return undefined;
   }
@@ -181,7 +182,11 @@ export class FakePrisma {
       },
       async updateMany(a: Row) {
         const list = rows().filter((x) => self.match(table, x, a.where));
-        for (const r of list) Object.assign(r, a.data);
+        for (const r of list) {
+          for (const [k, v] of Object.entries(a.data as Row)) {
+            if (v !== undefined) r[k] = v && typeof v === 'object' && 'increment' in v ? Number(r[k] ?? 0) + Number(v.increment) : v;
+          }
+        }
         return { count: list.length };
       },
       async delete(a: Row) {
@@ -230,6 +235,7 @@ export class FakePrisma {
   orderStage = this.model('orderStage', 'stg');
   paymentLink = this.model('paymentLink', 'pl');
   bookingStageChange = this.model('bookingStageChange', 'stc');
+  gatewayRefund = this.model('gatewayRefund', 'grf');
 
   /** Row lock used by the services: returns the row if it exists. */
   async $queryRaw(strings: TemplateStringsArray, ...values: unknown[]) {
@@ -260,7 +266,8 @@ export class FakePrisma {
 /** Unique keys enforced on create/createMany (mirrors the database constraints the code relies on). NULLs never clash. */
 const UNIQUE_KEYS: Record<string, string[][]> = {
   loyaltyTransaction: [['bookingId', 'type'], ['paymentId']],
-  walletTransaction: [['paymentId'], ['giftCardId']],
+  walletTransaction: [['paymentId'], ['giftCardId'], ['bookingId']],
+  gatewayRefund: [['paymentId']],
   giftCard: [['codeHash']],
   commission: [['bookingId']],
   /** W2-F4: like PostgreSQL, NULL branchId never clashes (the migration adds a partial index; the service also checks). */
@@ -284,6 +291,7 @@ function defaults(table: string): Row {
     case 'auditLog': return { before: null, after: null };
     case 'commission': return { status: 'EARNED', earnedAt: new Date(), paidAt: null, paidByUserId: null };
     case 'blockedPeriod': return { cancelledAt: null, reason: null };
+    case 'gatewayRefund': return { status: 'PENDING', providerRefundId: null, round: 1, attempts: 0, nextAttemptAt: new Date(0), lastError: null, completedAt: null };
     case 'paymentLink': return { status: 'PENDING', lastChargeId: null, paidChargeId: null, paymentId: null, paidAt: null };
     default: return {};
   }

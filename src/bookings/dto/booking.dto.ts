@@ -201,6 +201,9 @@ export class BookingQuoteDto {
 }
 
 /** Customer view: no staff identity, no internal pricing breakdown. */
+export interface BookingRefundDto { amount: number; destination: 'WALLET' | 'CARD' | 'TABBY'; status: 'PENDING' | 'SUCCEEDED' | 'FAILED' }
+export interface CancelPreviewDto { feePercent: number; refund: number; wallet: number; online: number; onlineTo: 'CARD' | 'TABBY' }
+
 export class CustomerBookingDto {
   @ApiProperty() id!: string;
   /** Stage 8: the order this visit belongs to (null for bookings made before orders). */
@@ -232,13 +235,15 @@ export class CustomerBookingDto {
   paymentStatus!: BookingPaymentStatus;
   @ApiProperty({ description: 'P5: sum of CONFIRMED payments (SAR)' }) paidAmount!: number;
   @ApiProperty({ description: 'Total payable minus confirmed payments (SAR, never negative)' }) remainingAmount!: number;
-  @ApiProperty({ type: Number, nullable: true, description: 'SAR returned to the wallet when it was cancelled' }) refundedAmount!: number | null;
+  @ApiProperty({ type: Number, nullable: true, description: 'SAR returned when it was cancelled (all destinations)' }) refundedAmount!: number | null;
+  @ApiProperty({ type: Object, isArray: true, description: 'Where the money went: [{ amount, destination: WALLET | CARD | TABBY, status: PENDING | SUCCEEDED | FAILED }]' })
+  refunds!: BookingRefundDto[];
   @ApiProperty({
     type: Object,
     nullable: true,
-    description: 'If the customer cancelled right now: fee percent and SAR back to the wallet. Null when she can no longer cancel.',
+    description: 'If the customer cancelled right now: fee percent and SAR back (wallet part, and the part back to the card or Tabby). Null when she can no longer cancel.',
   })
-  cancelPreview!: { feePercent: number; refund: number } | null;
+  cancelPreview!: CancelPreviewDto | null;
   @ApiProperty() createdAt!: string;
 }
 

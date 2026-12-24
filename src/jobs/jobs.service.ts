@@ -6,6 +6,7 @@ import { CampaignsService } from '../campaigns/campaigns.service.js';
 import { CustomerNotifier } from '../notifications/customer-notifier.service.js';
 import { NotificationsService } from '../notifications/notifications.service.js';
 import { NotificationTemplatesService } from '../notifications/notification-templates.service.js';
+import { GatewayRefundsService } from '../payment-links/gateway-refunds.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { fromDbDate } from '../staff/staff-rules.js';
 
@@ -37,6 +38,8 @@ export interface JobsResult {
   campaigns: number;
   /** Customers whose unused points expired in this run. */
   expiredPoints: number;
+  /** Refunds to a card or Tabby that finished in this run. */
+  refunds: number;
 }
 
 /**
@@ -61,6 +64,7 @@ export class JobsService {
     @Optional() private readonly templates?: NotificationTemplatesService,
     @Optional() private readonly campaigns?: CampaignsService,
     @Optional() private readonly loyalty?: LoyaltyService,
+    @Optional() private readonly gatewayRefunds?: GatewayRefundsService,
   ) {}
 
   /** PENDING_TTL_HOURS: positive integer, or undefined (feature off). */
@@ -78,7 +82,8 @@ export class JobsService {
     const staffEmails = await this.notifications.emailPendingStaffNotices(now);
     const campaigns = (await this.campaigns?.runDue(now)) ?? 0;
     const expiredPoints = (await this.loyalty?.expirePoints(now)) ?? 0;
-    const result = { ranAt: now.toISOString(), expired, reminders, dayReminders, pendingAlerts, staffEmails, campaigns, expiredPoints };
+    const refunds = (await this.gatewayRefunds?.runDue(now)) ?? 0;
+    const result = { ranAt: now.toISOString(), expired, reminders, dayReminders, pendingAlerts, staffEmails, campaigns, expiredPoints, refunds };
     this.logger.log(`Jobs: expired ${expired.pastStart}+${expired.ttl}, reminders ${reminders.customers}/${reminders.staff}`);
     return result;
   }

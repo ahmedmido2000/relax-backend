@@ -30,6 +30,24 @@ export interface CreateChargeInput {
   webhookUrl: string;
 }
 
+export interface RefundInput {
+  chargeId: string;
+  /** SAR; may be a part of the charge (one visit of an order). */
+  amount: number;
+  /** Idempotency key: the same key never moves money twice. */
+  key: string;
+  webhookUrl: string;
+}
+/**
+ * SUCCEEDED = the provider confirmed it, PENDING = it is processing it, FAILED = it refused it and no money moved.
+ * An unknown outcome (network, provider down) is thrown as GatewayError and retried with the same key.
+ */
+export interface GatewayRefundResult {
+  status: 'SUCCEEDED' | 'PENDING' | 'FAILED';
+  refundId: string | null;
+  reason?: string;
+}
+
 export interface PaymentGateway {
   readonly name: 'tap' | 'dev' | 'tabby';
   createCharge(input: CreateChargeInput): Promise<{ chargeId: string; redirectUrl: string }>;
@@ -37,6 +55,9 @@ export interface PaymentGateway {
   /** Only for gateways that authorize first: take the money, or give the authorization up. */
   capture?(charge: GatewayCharge): Promise<GatewayCharge | null>;
   release?(chargeId: string): Promise<void>;
+  refund(input: RefundInput): Promise<GatewayRefundResult>;
+  /** Reads a refund that was left PENDING; absent when the provider answers at once. */
+  getRefund?(refundId: string): Promise<GatewayRefundResult>;
 }
 
 /** The card gateway (Tap, or the local dev one). */
@@ -44,7 +65,12 @@ export const PAYMENT_GATEWAY = Symbol('PAYMENT_GATEWAY');
 /** Tabby, offered next to the card gateway when its keys are set. */
 export const TABBY_GATEWAY = Symbol('TABBY_GATEWAY');
 
-export class GatewayError extends Error {}
+export class GatewayError extends Error {
+  /** `status` is the provider's HTTP status, when it answered. */
+  constructor(message: string, readonly status?: number) { super(message); }
+}
+/** The provider read the request and refused it (sending it again changes nothing), unlike keys, limits or an outage. */
+export const isRefusal = (status: number | undefined): boolean => status !== undefined && status >= 400 && status < 500 && ![401, 403, 408, 425, 429].includes(status);
 /** The provider refused this buyer or amount before showing its page. */
 export class GatewayRejectedError extends Error {
   constructor(readonly reason: string) { super(`rejected: ${reason}`); }
@@ -60,9 +86,13 @@ export class TapGateway implements PaymentGateway {
       method,
       headers: { authorization: `Bearer ${this.secretKey}`, 'content-type': 'application/json', accept: 'application/json' },
       body: body ? JSON.stringify(body) : undefined,
-    });
+      signal: AbortSignal.timeout(20_000),
+    }).catch((e: unknown) => { throw new GatewayError(`Tap ${method} ${path}: ${(e as Error).name}`); });
     const json = (await res.json().catch(() => ({}))) as Record<string, unknown>;
-    if (!res.ok) throw new GatewayError(`Tap ${method} ${path} -> ${res.status}`);
+    if (!res.ok) {
+      const why = (json.errors as { description?: string }[] | undefined)?.[0]?.description;
+      throw new GatewayError(`Tap ${method} ${path} -> ${res.status}${why ? ` ${why}` : ''}`, res.status);
+    }
     return json;
   }
 
@@ -104,6 +134,35 @@ export class TapGateway implements PaymentGateway {
       reference: (json.reference as { transaction?: string } | undefined)?.transaction ?? null,
     };
   }
+
+  private refundResult(json: Record<string, unknown>): GatewayRefundResult {
+    const status = String(json.status ?? '').toUpperCase();
+    const refundId = typeof json.id === 'string' ? json.id : null;
+    if (status === 'REFUNDED') return { status: 'SUCCEEDED', refundId };
+    if (['DECLINED', 'FAILED', 'RESTRICTED', 'REJECTED', 'CANCELLED'].includes(status)) {
+      const message = (json.response as { message?: string } | undefined)?.message;
+      return { status: 'FAILED', refundId, reason: `Tap ${status}${message ? `: ${message}` : ''}` };
+    }
+    if (!refundId) throw new GatewayError('Tap refund without id');
+    return { status: 'PENDING', refundId };
+  }
+
+  /** reference.idempotent: a repeated key returns the first refund instead of making another. */
+  async refund(i: RefundInput): Promise<GatewayRefundResult> {
+    try {
+      return this.refundResult(await this.call('POST', '/refunds', {
+        charge_id: i.chargeId, amount: i.amount, currency: 'SAR', reason: 'requested_by_customer',
+        reference: { merchant: i.key, idempotent: i.key }, post: { url: i.webhookUrl },
+      }));
+    } catch (e) {
+      if (e instanceof GatewayError && isRefusal(e.status)) return { status: 'FAILED', refundId: null, reason: e.message };
+      throw e;
+    }
+  }
+
+  async getRefund(refundId: string): Promise<GatewayRefundResult> {
+    return this.refundResult(await this.call('GET', `/refunds/${encodeURIComponent(refundId)}`));
+  }
 }
 
 /**
@@ -113,6 +172,7 @@ export class TapGateway implements PaymentGateway {
 export class DevGateway implements PaymentGateway {
   readonly name = 'dev' as const;
   private readonly charges = new Map<string, GatewayCharge & { returnUrl: string }>();
+  private readonly refunds = new Map<string, { chargeId: string; amount: number }>();
   async createCharge(i: CreateChargeInput): Promise<{ chargeId: string; redirectUrl: string }> {
     const id = `dev_${randomBytes(9).toString('base64url')}`;
     this.charges.set(id, { id, status: 'INITIATED', amount: i.amount, currency: 'SAR', reference: i.linkId, returnUrl: i.returnUrl });
@@ -122,6 +182,18 @@ export class DevGateway implements PaymentGateway {
   async getCharge(chargeId: string): Promise<GatewayCharge | null> {
     const c = this.charges.get(chargeId);
     return c ? { id: c.id, status: c.status, amount: c.amount, currency: c.currency, reference: c.reference } : null;
+  }
+
+  async refund(i: RefundInput): Promise<GatewayRefundResult> {
+    const refundId = `dev_re_${i.key}`;
+    if (this.refunds.has(refundId)) return { status: 'SUCCEEDED', refundId };
+    const c = this.charges.get(i.chargeId);
+    const before = [...this.refunds.values()].filter((r) => r.chargeId === i.chargeId).reduce((s, r) => s + r.amount, 0);
+    if (c?.status !== 'CAPTURED' || Math.round((before + i.amount) * 100) > Math.round(c.amount * 100)) {
+      return { status: 'FAILED', refundId: null, reason: c ? 'dev: more than the charge' : 'dev: unknown charge (the API was restarted)' };
+    }
+    this.refunds.set(refundId, { chargeId: i.chargeId, amount: i.amount });
+    return { status: 'SUCCEEDED', refundId };
   }
 
   /** The dev page's buttons. Returns where to send the browser next. */

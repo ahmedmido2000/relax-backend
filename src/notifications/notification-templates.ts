@@ -4,6 +4,7 @@
  *   {service} {date} {time}   every booking event
  *   {fee_note}                BOOKING_CANCELLED: the cancellation fee sentence, or nothing
  *   {amount} {reason_note}    payment events
+ *   {destination} {refund_note} PAYMENT_REFUNDED: where the money went, and when to expect it
  *   {review_link}             BOOKING_COMPLETED: the customer's booking page, where she rates the session
  */
 import type { CustomerEventKind } from './customer-notifier.service.js';
@@ -43,6 +44,7 @@ export const TEMPLATE_EVENTS: readonly TemplateMeta[] = [
   { key: 'GIFT_CARD_RECEIVED', labelAr: 'وصول هدية (للمُهدى إليه)', labelEn: 'Gift received (recipient)', placeholders: ['{recipient}', '{sender}', '{amount}', '{code}', '{expires}', '{message_note}'] },
   { key: 'GIFT_CARD_SENT', labelAr: 'إرسال الهدية (لمُرسل الهدية)', labelEn: 'Gift sent (buyer)', placeholders: ['{recipient}', '{sender}', '{amount}', '{code_last4}', '{expires}'] },
   { key: 'PAYMENT_REJECTED', labelAr: 'رفض الدفعة', labelEn: 'Payment rejected', placeholders: [...BOOKING, '{amount}', '{reason_note}'] },
+  { key: 'PAYMENT_REFUNDED', labelAr: 'استرجاع مبلغ', labelEn: 'Payment refunded', placeholders: [...BOOKING, '{amount}', '{destination}', '{refund_note}'] },
 ];
 
 export const TEMPLATE_KEYS = TEMPLATE_EVENTS.map((e) => e.key);
@@ -127,6 +129,12 @@ export const DEFAULT_TEMPLATES: Record<TemplateKey, TemplateText> = {
     bodyAr: 'تم تأكيد استلام {amount} لحجز {service} يوم {date} الساعة {time}.',
     titleEn: 'Payment confirmed',
     bodyEn: `We confirmed receipt of {amount} for your booking: ${WHEN_EN}.`,
+  },
+  PAYMENT_REFUNDED: {
+    titleAr: 'تم استرجاع مبلغك',
+    bodyAr: 'أعدنا {amount} {destination} عن حجزك الملغي: {service} يوم {date} الساعة {time}.{refund_note}',
+    titleEn: 'Your payment was refunded',
+    bodyEn: `We returned {amount} {destination} for your cancelled booking: ${WHEN_EN}.{refund_note}`,
   },
   PAYMENT_REJECTED: {
     titleAr: 'تعذر تأكيد الدفعة',

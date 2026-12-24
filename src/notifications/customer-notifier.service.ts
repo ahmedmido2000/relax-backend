@@ -21,7 +21,11 @@ export type CustomerEventKind =
   | 'BOOKING_REMINDER'
   | 'BOOKING_EXPIRED'
   | 'PAYMENT_CONFIRMED'
-  | 'PAYMENT_REJECTED';
+  | 'PAYMENT_REJECTED'
+  | 'PAYMENT_REFUNDED';
+
+/** Where refunded money goes: the card or Tabby account that paid, or the wallet. */
+export type RefundDestination = 'CARD' | 'TABBY' | 'WALLET';
 
 export interface CustomerEvent {
   kind: CustomerEventKind;
@@ -37,11 +41,24 @@ export interface CustomerEvent {
   feePercent?: number | null;
   /** SAR returned to the wallet on cancellation (paid minus the fee). */
   refunded?: number | null;
+  /** SAR on its way back to the card or Tabby account that paid online. */
+  refundedOnline?: number | null;
+  /** Destination of refundedOnline, or of a PAYMENT_REFUNDED amount. */
+  refundTo?: RefundDestination;
   reason?: string | null;
 }
 
 const fmtAmount = (n: number) => `${Number.isInteger(n) ? n : n.toFixed(2)} ر.س`;
 const fmtAmountEn = (n: number) => `SAR ${Number.isInteger(n) ? n : n.toFixed(2)}`;
+
+const DEST_AR: Record<RefundDestination, string> = { CARD: 'إلى البطاقة التي دفعت بها', TABBY: 'إلى حسابك في تابي', WALLET: 'إلى محفظتك' };
+const DEST_EN: Record<RefundDestination, string> = { CARD: 'to the card you paid with', TABBY: 'to your Tabby account', WALLET: 'to your wallet' };
+const NOTE_AR: Record<RefundDestination, string> = {
+  CARD: ' قد يستغرق ظهور المبلغ في حسابك عدة أيام عمل حسب البنك.', TABBY: ' ستجد تحديث الأقساط في تطبيق تابي.', WALLET: '',
+};
+const NOTE_EN: Record<RefundDestination, string> = {
+  CARD: ' It may take a few business days to appear, depending on your bank.', TABBY: ' Your updated instalments are in the Tabby app.', WALLET: '',
+};
 
 /** Dashboard overrides for one event (null part = built-in text). */
 export type TemplateOverride = Partial<Record<keyof TemplateText, string | null>> | null | undefined;
@@ -56,7 +73,9 @@ function varsAr(e: CustomerEvent): Record<string, string> {
   return {
     review_link: reviewLink(e.bookingId),
     service: e.serviceNameAr, date: e.date, time: e.startTime,
-    fee_note: (e.feePercent ? ` رسوم الإلغاء ${e.feePercent}% حسب السياسة.` : '') + (e.refunded ? ` تمت إعادة ${fmtAmount(e.refunded)} إلى محفظتك.` : ''),
+    fee_note: (e.feePercent ? ` رسوم الإلغاء ${e.feePercent}% حسب السياسة.` : '') + (e.refunded ? ` تمت إعادة ${fmtAmount(e.refunded)} إلى محفظتك.` : '')
+      + (e.refundedOnline ? ` سيُعاد ${fmtAmount(e.refundedOnline)} ${DEST_AR[e.refundTo ?? 'CARD']}.` : ''),
+    destination: DEST_AR[e.refundTo ?? 'CARD'], refund_note: NOTE_AR[e.refundTo ?? 'CARD'],
     amount: fmtAmount(e.amount ?? 0),
     reason_note: e.reason ? ` السبب: ${e.reason}` : '',
   };
@@ -74,7 +93,9 @@ export function customerMessageEn(e: CustomerEvent, serviceName: string, o?: Tem
   const d = DEFAULT_TEMPLATES[e.kind];
   const v = {
     service: serviceName, date: e.date, time: e.startTime, review_link: reviewLink(e.bookingId),
-    fee_note: (e.feePercent ? ` A ${e.feePercent}% cancellation fee applies under the policy.` : '') + (e.refunded ? ` ${fmtAmountEn(e.refunded)} was returned to your wallet.` : ''),
+    fee_note: (e.feePercent ? ` A ${e.feePercent}% cancellation fee applies under the policy.` : '') + (e.refunded ? ` ${fmtAmountEn(e.refunded)} was returned to your wallet.` : '')
+      + (e.refundedOnline ? ` ${fmtAmountEn(e.refundedOnline)} will be returned ${DEST_EN[e.refundTo ?? 'CARD']}.` : ''),
+    destination: DEST_EN[e.refundTo ?? 'CARD'], refund_note: NOTE_EN[e.refundTo ?? 'CARD'],
     amount: fmtAmountEn(e.amount ?? 0),
     reason_note: e.reason ? ` Reason: ${e.reason}` : '',
   };

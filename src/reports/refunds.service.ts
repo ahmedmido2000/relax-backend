@@ -26,12 +26,17 @@ export interface RefundRowDto {
   feeAmount: number | null;
   feePercent: number | null;
   reason: string | null;
-  /** Where the money went: the customer's wallet (refunds stay inside the system). */
-  destination: 'WALLET';
+  /** Where the money went (or is going): the wallet, or the card or Tabby account that paid. */
+  destination: 'WALLET' | 'CARD' | 'TABBY';
+  status: 'PENDING' | 'SUCCEEDED' | 'FAILED';
+  /** The provider's own refund id, to find it in the Tap or Tabby dashboard. */
+  providerRefundId: string | null;
+  /** Why it was refused or is late (the provider's words). */
+  error: string | null;
 }
-export interface RefundsReportDto { items: RefundRowDto[]; total: { count: number; amount: number; fees: number } }
+export interface RefundsReportDto { items: RefundRowDto[]; total: { count: number; amount: number; wallet: number; online: number; /** Not returned yet: processing or refused. */ open: number; fees: number } }
 
-/** Refunds (credit notes) for cancelled bookings, newest first. Credited to the wallet at cancellation. */
+/** Refunds (credit notes) for cancelled bookings, newest first: wallet credits, and refunds to the card or Tabby. */
 @Injectable()
 export class RefundsService {
   constructor(private readonly prisma: PrismaService) {}
@@ -45,41 +50,64 @@ export class RefundsService {
     const branchIds = scope && scope !== 'ALL' ? [...scope] : undefined;
     if (q.branchId && branchIds && !branchIds.includes(q.branchId)) throw new AppException(ErrorCode.BRANCH_SCOPE_FORBIDDEN, HttpStatus.FORBIDDEN);
     const branchFilter = q.branchId ? { branchId: q.branchId } : branchIds ? { branchId: { in: branchIds } } : undefined;
-    const rows = await this.prisma.walletTransaction.findMany({
-      where: { type: 'CREDIT_REFUND', createdAt, ...(branchFilter ? { booking: branchFilter } : {}) },
-      orderBy: { createdAt: 'desc' },
-      take: 1000,
-      include: {
-        customer: { select: { name: true, phone: true } },
-        booking: { select: { id: true, serviceNameAr: true, date: true, paidAmount: true, cancellationFeePercent: true, cancellationReason: true } },
-      },
-    });
-    let amount = new Prisma.Decimal(0);
+    const booking = { select: { id: true, serviceNameAr: true, date: true, paidAmount: true, refundedAmount: true, cancellationFeePercent: true, cancellationReason: true } } as const;
+    const where = { createdAt, ...(branchFilter ? { booking: branchFilter } : {}) };
+    const [wallet, online] = await Promise.all([
+      // A wallet credit without a booking replaces a refused online refund: that refund's own row shows it.
+      this.prisma.walletTransaction.findMany({ where: { ...where, type: 'CREDIT_REFUND', bookingId: { not: null } }, orderBy: { createdAt: 'desc' }, take: 1000, include: { booking } }),
+      this.prisma.gatewayRefund.findMany({ where, orderBy: { createdAt: 'desc' }, take: 1000, include: { booking } }),
+    ]);
+    const customers = new Map((await this.prisma.user.findMany({
+      where: { id: { in: [...new Set([...wallet, ...online].map((r) => r.customerId))] } }, select: { id: true, name: true, phone: true },
+    })).map((u) => [u.id, u]));
+    const rows = [
+      ...wallet.map((r) => ({ ...r, destination: 'WALLET' as const, status: 'SUCCEEDED' as const, providerRefundId: null, error: null })),
+      ...online.map((r) => ({
+        ...r, reason: null,
+        destination: r.status === 'TO_WALLET' ? 'WALLET' as const : r.method as 'CARD' | 'TABBY',
+        status: r.status === 'TO_WALLET' ? 'SUCCEEDED' as const : r.status,
+        error: r.status === 'PENDING' || r.status === 'FAILED' ? r.lastError : null,
+      })),
+    ].sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
+    const sum = (list: { amount: Prisma.Decimal }[]) => moneyToApi(list.reduce((s, r) => s.add(r.amount), new Prisma.Decimal(0)));
+    // The fee belongs to the booking: shown and counted once, on its newest row.
+    const seen = new Set<string>();
     let fees = new Prisma.Decimal(0);
     const items = rows.map((r) => {
       const b = r.booking;
-      const fee = b ? new Prisma.Decimal(b.paidAmount).sub(r.amount) : null;
-      amount = amount.add(r.amount);
-      if (fee && fee.gt(0)) fees = fees.add(fee);
+      const first = b !== null && !seen.has(b.id);
+      if (b) seen.add(b.id);
+      const fee = b && first ? Prisma.Decimal.max(b.paidAmount.sub(b.refundedAmount ?? r.amount), 0) : null;
+      if (fee) fees = fees.add(fee);
       return {
         creditNote: `CN-${r.id.slice(-8).toUpperCase()}`,
         id: r.id,
         createdAt: r.createdAt.toISOString(),
         amount: moneyToApi(r.amount),
         customerId: r.customerId,
-        customerName: r.customer.name,
-        customerPhone: r.customer.phone,
+        customerName: customers.get(r.customerId)?.name ?? null,
+        customerPhone: customers.get(r.customerId)?.phone ?? null,
         bookingId: b?.id ?? null,
         bookingRef: b ? b.id.slice(-6).toUpperCase() : null,
         serviceNameAr: b?.serviceNameAr ?? null,
         bookingDate: b ? fromDbDate(b.date) : null,
         paidAmount: b ? moneyToApi(b.paidAmount) : null,
-        feeAmount: fee ? moneyToApi(fee.lt(0) ? new Prisma.Decimal(0) : fee) : null,
-        feePercent: b?.cancellationFeePercent ?? null,
+        feeAmount: fee ? moneyToApi(fee) : null,
+        feePercent: fee ? b?.cancellationFeePercent ?? null : null,
         reason: b?.cancellationReason ?? r.reason,
-        destination: 'WALLET' as const,
+        destination: r.destination,
+        status: r.status,
+        providerRefundId: r.providerRefundId,
+        error: r.error,
       };
     });
-    return { items, total: { count: items.length, amount: moneyToApi(amount), fees: moneyToApi(fees) } };
+    const done = rows.filter((r) => r.status === 'SUCCEEDED');
+    return {
+      items,
+      total: {
+        count: items.length, amount: sum(done), wallet: sum(done.filter((r) => r.destination === 'WALLET')), online: sum(done.filter((r) => r.destination !== 'WALLET')),
+        open: sum(rows.filter((r) => r.status !== 'SUCCEEDED')), fees: moneyToApi(fees),
+      },
+    };
   }
 }

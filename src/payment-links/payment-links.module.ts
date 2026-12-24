@@ -3,7 +3,8 @@ import { ConfigService } from '@nestjs/config';
 import { isDevelopmentEnv } from '../mail/dev-outbox.provider.js';
 import { CustomerNotificationsModule } from '../notifications/customer-notifications.module.js';
 import { DevGateway, PAYMENT_GATEWAY, TABBY_GATEWAY, TapGateway, type PaymentGateway } from './payment-gateway.js';
-import { DevGatewayController, GiftCardOrderPaymentsController, MyOrderPaymentsController, PaymentLinksController, PaymentMethodsController, PaymentWebhooksController, PublicPayController } from './payment-links.controller.js';
+import { DevGatewayController, GatewayRefundsController, GiftCardOrderPaymentsController, MyOrderPaymentsController, PaymentLinksController, PaymentMethodsController, PaymentWebhooksController, PublicPayController } from './payment-links.controller.js';
+import { GatewayRefundsService } from './gateway-refunds.service.js';
 import { PaymentLinksService } from './payment-links.service.js';
 import { TabbyGateway } from './tabby-gateway.js';
 
@@ -49,11 +50,13 @@ export function createTabbyGateway(config: ConfigService): PaymentGateway | null
 
 @Module({
   imports: [CustomerNotificationsModule],
-  controllers: [PaymentLinksController, PaymentMethodsController, MyOrderPaymentsController, GiftCardOrderPaymentsController, PublicPayController, PaymentWebhooksController, DevGatewayController],
+  controllers: [PaymentLinksController, GatewayRefundsController, PaymentMethodsController, MyOrderPaymentsController, GiftCardOrderPaymentsController, PublicPayController, PaymentWebhooksController, DevGatewayController],
   providers: [
     PaymentLinksService,
+    GatewayRefundsService,
     { provide: PAYMENT_GATEWAY, inject: [ConfigService], useFactory: createPaymentGateway },
     { provide: TABBY_GATEWAY, inject: [ConfigService], useFactory: createTabbyGateway },
   ],
+  exports: [GatewayRefundsService],
 })
 export class PaymentLinksModule {}

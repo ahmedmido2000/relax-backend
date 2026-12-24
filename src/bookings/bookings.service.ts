@@ -14,7 +14,8 @@ import { AvailabilityService } from '../availability/availability.service.js';
 import { AppException } from '../common/app.exception.js';
 import { ErrorCode } from '../common/error-codes.js';
 import { moneyFromApi, moneyToApi } from '../common/money.js';
-import { refundAmount, refundCancelledBooking } from './refund.js';
+import { BOOKING_CANCELLED_PAYMENT_REASON, onlineMethodOf, refundAmount, refundCancelledBooking, splitRefund, type RefundResult } from './refund.js';
+import { GatewayRefundsService } from '../payment-links/gateway-refunds.service.js';
 import { Prisma, type Booking, type BookingAddon } from '../generated/prisma/client.js';
 import type { BookingSource, BookingStatus } from '../generated/prisma/enums.js';
 import { normalizeSaudiMobile, phoneSearchTerm } from '../account/dto/account.dto.js';
@@ -41,7 +42,7 @@ import type {
   AdminMoveBookingDto,
   BookingQuoteDto,
   CreateBookingDto,
-  CustomerBookingDto,
+  BookingRefundDto, CancelPreviewDto, CustomerBookingDto,
   CustomerContactDto,
   StaffBookingDto,
   BookingGiftDto,
@@ -59,8 +60,8 @@ type Db = Prisma.TransactionClient | PrismaService;
 export const MAX_ACTIVE_BOOKINGS_PER_CUSTOMER = 3;
 
 /** Rejection reason recorded on pending payment requests when their booking is cancelled. */
-export const BOOKING_CANCELLED_PAYMENT_REASON = 'تم إلغاء الحجز';
-type BookingRow = Booking & { addons: BookingAddon[] };
+export { BOOKING_CANCELLED_PAYMENT_REASON };
+type BookingRow = Booking & { addons: BookingAddon[]; refunds: BookingRefundDto[]; /** Confirmed online payments, only while it can still be cancelled. */ onlinePaid: Prisma.Decimal[]; onlineTo: 'CARD' | 'TABBY'; sessionPaid: Prisma.Decimal };
 
 /** Dashboard: how an admin-entered booking differs from a site booking. */
 export interface CreateOptions {
@@ -114,6 +115,8 @@ export class BookingsService {
     @Optional() private readonly staffNotifications?: NotificationsService,
     /** Dashboard booking options (customer choice of specialist). Optional for unit tests (choice off). */
     @Optional() private readonly bookingSettings?: BookingSettingsService,
+    /** Sends refunds of online payments to the card gateway or Tabby. Optional for unit tests. */
+    @Optional() private readonly gatewayRefunds?: GatewayRefundsService,
   ) {}
 
   /** Tells the specialist (if she has a portal account) about a change to one of her bookings, in the same transaction. */
@@ -446,7 +449,7 @@ export class BookingsService {
     const booking = await this.findOwned(customer.id, id);
     const fee = customerCancellationFeePercent(booking.startsAt, now);
     if (!canCustomerCancel(booking.status) || fee === null) throw new AppException(ErrorCode.BOOKING_CANNOT_CANCEL, HttpStatus.CONFLICT);
-    let refunded = new Prisma.Decimal(0);
+    let event: CustomerEvent = { ...bookingEvent('BOOKING_CANCELLED', booking), feePercent: fee };
     await this.prisma.$transaction(async (tx) => {
       const changed = await tx.booking.updateMany({
         where: { id, customerId: customer.id, status: booking.status },
@@ -455,7 +458,7 @@ export class BookingsService {
       if (changed.count !== 1) throw new AppException(ErrorCode.BOOKING_CANNOT_CANCEL, HttpStatus.CONFLICT);
       await this.rejectPendingPayments(tx, customer.id, id, now);
       const couponReleased = await releaseCouponRedemption(tx, id, now);
-      refunded = await refundCancelledBooking(tx, this.audit, id, fee, customer.id);
+      event = { ...event, ...refundEvent(await refundCancelledBooking(tx, this.audit, id, fee, customer.id)) };
       await this.audit.record(tx, {
         actorUserId: customer.id,
         action: 'BOOKING_CANCELLED_BY_CUSTOMER',
@@ -464,10 +467,11 @@ export class BookingsService {
         before: { status: booking.status },
         after: { status: 'CANCELLED', cancellationFeePercent: fee, ...(couponReleased ? { couponReleased } : {}) },
       });
-      await this.notifier?.record(tx, { ...bookingEvent('BOOKING_CANCELLED', booking), feePercent: fee, refunded: moneyToApi(refunded) });
+      await this.notifier?.record(tx, event);
       await this.notifyStaff(tx, booking.staffId, 'CANCELLED', booking);
     });
-    await this.notifier?.email({ ...bookingEvent('BOOKING_CANCELLED', booking), feePercent: fee, refunded: moneyToApi(refunded) });
+    await this.notifier?.email(event);
+    await this.gatewayRefunds?.processBooking(id);
     return this.getOwn(customer.id, id);
   }
 
@@ -711,6 +715,7 @@ export class BookingsService {
     assertInScope(scope, row.branchId); // W2-F4: 403 for a booking of another branch
     const problem = checkAdminTransition(row.status, to, row.startsAt, now);
     if (problem) throw new AppException(ErrorCode.BOOKING_INVALID_TRANSITION, HttpStatus.CONFLICT, { from: row.status, to, reason: problem });
+    let event: CustomerEvent | null = null;
     await this.prisma.$transaction(async (tx) => {
       const cancel = to === 'CANCELLED'
         ? { cancelledAt: now, cancelledByUserId: actor.id, cancellationReason: reason || null, cancellationFeePercent: 0 }
@@ -719,7 +724,7 @@ export class BookingsService {
       if (changed.count !== 1) throw new AppException(ErrorCode.BOOKING_INVALID_TRANSITION, HttpStatus.CONFLICT, { reason: 'CHANGED_CONCURRENTLY' });
       if (to === 'CANCELLED') await this.rejectPendingPayments(tx, actor.id, id, now);
       const couponReleased = to === 'CANCELLED' && (await releaseCouponRedemption(tx, id, now));
-      // A cancellation by the team costs the customer nothing: everything paid goes back to her wallet.
+      // A cancellation by the team costs the customer nothing: everything paid goes back to her.
       const refunded = to === 'CANCELLED' ? await refundCancelledBooking(tx, this.audit, id, 0, actor.id) : null;
       // F5: points when the booking is now COMPLETED and already PAID (else the payment confirmation credits them).
       if (to === 'COMPLETED') await creditLoyaltyIfEarned(tx, this.audit, id, actor.id);
@@ -734,12 +739,13 @@ export class BookingsService {
         after: { status: to, ...(couponReleased ? { couponReleased } : {}) },
       });
       const kind = CUSTOMER_EVENT_FOR_STATUS[to];
-      if (kind) await this.notifier?.record(tx, refunded?.gt(0) ? { ...bookingEvent(kind, row), refunded: moneyToApi(refunded) } : bookingEvent(kind, row));
+      event = kind ? { ...bookingEvent(kind, row), ...(refunded ? refundEvent(refunded) : {}) } : null;
+      if (event) await this.notifier?.record(tx, event);
       if (to === 'CANCELLED') await this.notifyStaff(tx, row.staffId, 'CANCELLED', row);
       if (to === 'CONFIRMED') await this.notifyStaff(tx, row.staffId, 'CONFIRMED', row);
     });
-    const kind = CUSTOMER_EVENT_FOR_STATUS[to];
-    if (kind) await this.notifier?.email(bookingEvent(kind, row));
+    if (event) await this.notifier?.email(event);
+    if (to === 'CANCELLED') await this.gatewayRefunds?.processBooking(id);
     return this.get(id);
   }
 
@@ -768,11 +774,14 @@ export class BookingsService {
         before: { status: 'PENDING' },
         after: { status: 'CANCELLED', reason, ...(couponReleased ? { couponReleased } : {}) },
       });
-      await this.notifier?.record(tx, { ...bookingEvent('BOOKING_EXPIRED', row), reason, refunded: moneyToApi(refunded) });
+      await this.notifier?.record(tx, { ...bookingEvent('BOOKING_EXPIRED', row), reason, ...refundEvent(refunded) });
       await this.notifyStaff(tx, row.staffId, 'CANCELLED', row);
       return true;
     });
-    if (done) await this.notifier?.email({ ...bookingEvent('BOOKING_EXPIRED', row), reason });
+    if (done) {
+      await this.notifier?.email({ ...bookingEvent('BOOKING_EXPIRED', row), reason });
+      await this.gatewayRefunds?.processBooking(id);
+    }
     return done;
   }
 
@@ -948,14 +957,41 @@ export class BookingsService {
   }
 
   private async withAddons(db: Db, row: Booking): Promise<BookingRow> {
-    return { ...row, addons: await db.bookingAddon.findMany({ where: { bookingId: row.id } }) };
+    return (await this.withAddonsMany([row], db))[0]!;
   }
 
-  private async withAddonsMany(rows: Booking[]): Promise<BookingRow[]> {
+  private async withAddonsMany(rows: Booking[], db: Db = this.prisma): Promise<BookingRow[]> {
     const addons = rows.length
-      ? await this.prisma.bookingAddon.findMany({ where: { bookingId: { in: rows.map((r) => r.id) } } })
+      ? await db.bookingAddon.findMany({ where: { bookingId: { in: rows.map((r) => r.id) } } })
       : [];
-    return rows.map((r) => ({ ...r, addons: addons.filter((a) => a.bookingId === r.id) }));
+    const cancelled = rows.filter((r) => r.status === 'CANCELLED').map((r) => r.id);
+    const [wallet, online] = cancelled.length
+      ? await Promise.all([
+        db.walletTransaction.findMany({ where: { bookingId: { in: cancelled } }, select: { bookingId: true, amount: true } }),
+        db.gatewayRefund.findMany({ where: { bookingId: { in: cancelled } }, orderBy: { createdAt: 'asc' }, select: { bookingId: true, amount: true, method: true, status: true } }),
+      ])
+      : [[], []];
+    const open = rows.filter((r) => canCustomerCancel(r.status) && r.paidAmount.gt(0)).map((r) => r.id);
+    const paid = open.length
+      ? await db.payment.findMany({ where: { bookingId: { in: open }, status: 'CONFIRMED', method: { in: ['ONLINE', 'SESSION_PACK'] } }, orderBy: { createdAt: 'asc' }, select: { bookingId: true, amount: true, method: true, reference: true } })
+      : [];
+    return rows.map((r) => {
+      const own = paid.filter((p) => p.bookingId === r.id);
+      const byGateway = own.filter((p) => p.method === 'ONLINE' && p.reference);
+      return {
+        ...r,
+        addons: addons.filter((a) => a.bookingId === r.id),
+        refunds: [
+          ...online.filter((o) => o.bookingId === r.id).map((o): BookingRefundDto => ({
+            amount: moneyToApi(o.amount), destination: o.status === 'TO_WALLET' ? 'WALLET' : o.method as 'CARD' | 'TABBY', status: o.status === 'TO_WALLET' ? 'SUCCEEDED' : o.status,
+          })),
+          ...wallet.filter((w) => w.bookingId === r.id).map((w): BookingRefundDto => ({ amount: moneyToApi(w.amount), destination: 'WALLET', status: 'SUCCEEDED' })),
+        ],
+        onlinePaid: byGateway.map((p) => p.amount),
+        onlineTo: byGateway[0] ? onlineMethodOf(byGateway[0].reference!) : 'CARD',
+        sessionPaid: own.filter((p) => p.method === 'SESSION_PACK').reduce((s, p) => s.add(p.amount), new Prisma.Decimal(0)),
+      };
+    });
   }
 }
 
@@ -985,6 +1021,10 @@ function staffNotice(kind: StaffNoticeKind, bookingId: string, service: string, 
 function bookingEvent(kind: CustomerEventKind, b: Booking): CustomerEvent {
   return { kind, customerId: b.customerId, bookingId: b.id, serviceNameAr: b.serviceNameAr, date: fromDbDate(b.date), startTime: b.startTime };
 }
+
+/** The refund part of a cancellation notice. */
+const refundEvent = (r: RefundResult): Pick<CustomerEvent, 'refunded' | 'refundedOnline' | 'refundTo'> =>
+  ({ refunded: moneyToApi(r.wallet), refundedOnline: moneyToApi(r.online), refundTo: r.onlineTo });
 
 /**
  * F2: a cancelled booking gives its coupon use back (releasedAt), in the cancellation transaction, so it no longer
@@ -1066,16 +1106,20 @@ function toCustomerDto(b: BookingRow): CustomerBookingDto {
     paidAmount: moneyToApi(b.paidAmount),
     remainingAmount: moneyToApi(Prisma.Decimal.max(b.totalPayable.minus(b.paidAmount), 0)),
     refundedAmount: b.refundedAmount ? moneyToApi(b.refundedAmount) : null,
+    refunds: b.refunds,
     cancelPreview: cancelPreview(b, new Date()),
     createdAt: b.createdAt.toISOString(),
   };
 }
 
 /** What cancelling now would cost and return, so the confirmation can say it before the customer commits. */
-function cancelPreview(b: BookingRow, now: Date): { feePercent: number; refund: number } | null {
+function cancelPreview(b: BookingRow, now: Date): CancelPreviewDto | null {
   const fee = customerCancellationFeePercent(b.startsAt, now);
   if (!canCustomerCancel(b.status) || fee === null) return null;
-  return { feePercent: fee, refund: moneyToApi(refundAmount(b.paidAmount, fee)) };
+  // Same arithmetic as refundCancelledBooking: a prepaid session goes back to its pack, not back as money.
+  const total = refundAmount(b.paidAmount.sub(b.sessionPaid), fee);
+  const split = splitRefund(total, b.onlinePaid, fee);
+  return { feePercent: fee, refund: moneyToApi(total), wallet: moneyToApi(split.wallet), online: moneyToApi(total.sub(split.wallet)), onlineTo: b.onlineTo };
 }
 
 function toAdminDto(b: BookingRow, customer: CustomerContactDto | null, staffName: string | null): AdminBookingDto {

@@ -12,6 +12,7 @@ import { branchScope } from '../rbac/access.js';
 import { Permissions } from '../rbac/permissions.decorator.js';
 import { DevGateway, PAYMENT_GATEWAY, type PaymentGateway } from './payment-gateway.js';
 import { ConfirmPaymentDto, CreatePaymentLinkDto, PaymentLinkDto, PaymentLinkQueryDto, PaymentMethodsDto, PublicPaymentLinkDto, StartPaymentDto } from './payment-links.dto.js';
+import { GatewayRefundsService } from './gateway-refunds.service.js';
 import { PaymentLinksService } from './payment-links.service.js';
 
 /** Dashboard: make, list and cancel payment links (payments:confirm to make or cancel, payments:read to list). */
@@ -55,6 +56,35 @@ export class PaymentLinksController {
   @ApiNotFoundError('PAYMENT_LINK_NOT_FOUND')
   cancel(@CurrentUser() user: AuthUser, @Param('id') id: string): Promise<PaymentLinkDto> {
     return this.links.cancel(user, id, branchScope(user.access, 'payments:confirm'));
+  }
+}
+
+/** Dashboard: refunds to a card or Tabby that did not go through (the refunds page lists them, GET /reports/refunds). */
+@ApiTags('payment-links')
+@Roles('ADMIN')
+@ApiAuthErrors()
+@Controller('gateway-refunds')
+export class GatewayRefundsController {
+  constructor(private readonly refunds: GatewayRefundsService) {}
+
+  /** Tries now. Errors: REFUND_INVALID_STATE (409) when it already finished. */
+  @Permissions('payments:confirm')
+  @Post(':id/retry')
+  @HttpCode(HttpStatus.OK)
+  @ApiOkResponse({ description: '{ status }' })
+  @ApiNotFoundError('REFUND_NOT_FOUND')
+  retry(@CurrentUser() user: AuthUser, @Param('id') id: string): Promise<{ status: string }> {
+    return this.refunds.retry(user, id, branchScope(user.access, 'payments:confirm'));
+  }
+
+  /** Credits a refused refund to the customer's wallet instead. */
+  @Permissions('payments:confirm')
+  @Post(':id/wallet')
+  @HttpCode(HttpStatus.OK)
+  @ApiOkResponse({ description: '{ status }' })
+  @ApiNotFoundError('REFUND_NOT_FOUND')
+  toWallet(@CurrentUser() user: AuthUser, @Param('id') id: string): Promise<{ status: string }> {
+    return this.refunds.toWallet(user, id, branchScope(user.access, 'payments:confirm'));
   }
 }
 
@@ -148,12 +178,13 @@ export class GiftCardOrderPaymentsController {
 @Public()
 @Controller('webhooks')
 export class PaymentWebhooksController {
-  constructor(private readonly links: PaymentLinksService) {}
+  constructor(private readonly links: PaymentLinksService, private readonly refunds: GatewayRefundsService) {}
 
   @Post('tap')
   @HttpCode(HttpStatus.OK)
   async tap(@Body() body: { id?: unknown }): Promise<{ ok: true }> {
-    if (typeof body?.id === 'string') await this.links.onWebhook(body.id);
+    if (typeof body?.id === 'string' && body.id.startsWith('re_')) await this.refunds.onWebhook(body.id);
+    else if (typeof body?.id === 'string') await this.links.onWebhook(body.id);
     return { ok: true };
   }
 
