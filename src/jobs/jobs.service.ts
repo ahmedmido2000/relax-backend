@@ -3,7 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { BookingsService } from '../bookings/bookings.service.js';
 import { LoyaltyService } from '../loyalty/loyalty.service.js';
 import { CampaignsService } from '../campaigns/campaigns.service.js';
-import { CustomerNotifier } from '../notifications/customer-notifier.service.js';
+import { CustomerNotifier, EXPIRED_START_REASON, EXPIRED_TTL_REASON } from '../notifications/customer-notifier.service.js';
 import { NotificationsService } from '../notifications/notifications.service.js';
 import { NotificationTemplatesService } from '../notifications/notification-templates.service.js';
 import { GatewayRefundsService } from '../payment-links/gateway-refunds.service.js';
@@ -21,8 +21,7 @@ export const DAY_REMINDER_HOURS = 24;
 /** Admins are alerted about a booking still PENDING this many hours before its start (once). */
 export const PENDING_ALERT_HOURS = 6;
 
-export const EXPIRED_START_REASON = 'انتهى وقت الموعد قبل تأكيد الحجز';
-export const EXPIRED_TTL_REASON = 'لم يتم تأكيد الحجز خلال المدة المحددة';
+export { EXPIRED_START_REASON, EXPIRED_TTL_REASON };
 
 export interface JobsResult {
   ranAt: string;

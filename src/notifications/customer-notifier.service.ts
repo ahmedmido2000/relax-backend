@@ -60,6 +60,14 @@ const NOTE_EN: Record<RefundDestination, string> = {
   CARD: ' It may take a few business days to appear, depending on your bank.', TABBY: ' Your updated instalments are in the Tabby app.', WALLET: '',
 };
 
+/** Why the system cancelled a booking nobody confirmed; stored on the booking and told to the customer. */
+export const EXPIRED_START_REASON = 'انتهى وقت الموعد قبل تأكيد الحجز';
+export const EXPIRED_TTL_REASON = 'لم يتم تأكيد الحجز خلال المدة المحددة';
+const SYSTEM_REASON_EN: Record<string, string> = {
+  [EXPIRED_START_REASON]: 'the appointment time passed before the booking was confirmed',
+  [EXPIRED_TTL_REASON]: 'the booking was not confirmed in time',
+};
+
 /** Dashboard overrides for one event (null part = built-in text). */
 export type TemplateOverride = Partial<Record<keyof TemplateText, string | null>> | null | undefined;
 
@@ -97,7 +105,7 @@ export function customerMessageEn(e: CustomerEvent, serviceName: string, o?: Tem
       + (e.refundedOnline ? ` ${fmtAmountEn(e.refundedOnline)} will be returned ${DEST_EN[e.refundTo ?? 'CARD']}.` : ''),
     destination: DEST_EN[e.refundTo ?? 'CARD'], refund_note: NOTE_EN[e.refundTo ?? 'CARD'],
     amount: fmtAmountEn(e.amount ?? 0),
-    reason_note: e.reason ? ` Reason: ${e.reason}` : '',
+    reason_note: e.reason ? ` Reason: ${SYSTEM_REASON_EN[e.reason] ?? e.reason}` : '',
   };
   return { title: fillTemplate(o?.titleEn || d.titleEn, v), body: fillTemplate(o?.bodyEn || d.bodyEn, v) };
 }

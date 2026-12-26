@@ -39,7 +39,7 @@ export const TEMPLATE_EVENTS: readonly TemplateMeta[] = [
   { key: 'BOOKING_STAFF_CHANGED', labelAr: 'تغيير الأخصائية', labelEn: 'Specialist changed', placeholders: BOOKING },
   { key: 'BOOKING_ON_THE_WAY', labelAr: 'الأخصائية في الطريق', labelEn: 'Specialist on the way', placeholders: BOOKING },
   { key: 'BOOKING_CANCELLED', labelAr: 'إلغاء الحجز', labelEn: 'Booking cancelled', placeholders: [...BOOKING, '{fee_note}'] },
-  { key: 'BOOKING_EXPIRED', labelAr: 'إلغاء تلقائي لحجز غير مؤكد', labelEn: 'Unconfirmed booking cancelled', placeholders: BOOKING },
+  { key: 'BOOKING_EXPIRED', labelAr: 'إلغاء تلقائي لحجز غير مؤكد', labelEn: 'Unconfirmed booking cancelled', placeholders: [...BOOKING, '{reason_note}', '{fee_note}'] },
   { key: 'PAYMENT_CONFIRMED', labelAr: 'تأكيد الدفعة', labelEn: 'Payment confirmed', placeholders: [...BOOKING, '{amount}'] },
   { key: 'GIFT_CARD_RECEIVED', labelAr: 'وصول هدية (للمُهدى إليه)', labelEn: 'Gift received (recipient)', placeholders: ['{recipient}', '{sender}', '{amount}', '{code}', '{expires}', '{message_note}'] },
   { key: 'GIFT_CARD_SENT', labelAr: 'إرسال الهدية (لمُرسل الهدية)', labelEn: 'Gift sent (buyer)', placeholders: ['{recipient}', '{sender}', '{amount}', '{code_last4}', '{expires}'] },
@@ -102,9 +102,9 @@ export const DEFAULT_TEMPLATES: Record<TemplateKey, TemplateText> = {
   },
   BOOKING_EXPIRED: {
     titleAr: 'تم إلغاء الحجز تلقائياً',
-    bodyAr: `تم إلغاء حجزك لأنه لم يُؤكَّد في الوقت المحدد: ${WHEN_AR}.{fee_note} يمكنك حجز موعد جديد في أي وقت.`,
+    bodyAr: `تم إلغاء حجزك تلقائياً: ${WHEN_AR}.{reason_note}.{fee_note} يمكنك حجز موعد جديد في أي وقت.`,
     titleEn: 'Booking cancelled automatically',
-    bodyEn: `Your booking was cancelled because it wasn't confirmed in time: ${WHEN_EN}.{fee_note} You can book a new time whenever you like.`,
+    bodyEn: `Your booking was cancelled automatically: ${WHEN_EN}.{reason_note}.{fee_note} You can book a new time whenever you like.`,
   },
   BOOKING_ON_THE_WAY: {
     titleAr: 'الأخصائية في الطريق إليك',

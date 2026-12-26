@@ -17,7 +17,7 @@ import { CreateBookingDto } from '../src/bookings/dto/booking.dto.js';
 import { Prisma } from '../src/generated/prisma/client.js';
 import { UnconfiguredMailProvider, type MailProvider, type NotificationEmail } from '../src/mail/mail.provider.js';
 import { CustomerNotificationsController } from '../src/notifications/customer-notifications.controller.js';
-import { CustomerNotifier } from '../src/notifications/customer-notifier.service.js';
+import { CustomerNotifier, customerMessage, customerMessageEn, EXPIRED_TTL_REASON } from '../src/notifications/customer-notifier.service.js';
 import { NotificationsController } from '../src/notifications/notifications.controller.js';
 import { NotificationsService } from '../src/notifications/notifications.service.js';
 import { SubmitPaymentDto } from '../src/payments/dto/payment.dto.js';
@@ -135,6 +135,14 @@ await check('booking created: one in-app notification for the booking customer; 
   assert.equal(w.mail.sent[0]!.to, 'sara@example.com');
   assert.equal(w.mail.sent[0]!.duringTransaction, false, 'email only after the transaction committed');
   assert.match(w.mail.sent[0]!.subject, /تم استلام حجزك/);
+});
+
+await check('automatic cancellation: the customer reads the reason stored on the booking, in her language', () => {
+  const e = { kind: 'BOOKING_EXPIRED' as const, customerId: 'c', bookingId: 'b', serviceNameAr: 'مساج', date: '2026-12-20', startTime: '18:00', reason: EXPIRED_TTL_REASON };
+  assert.ok(customerMessage(e).bodyAr.includes(`السبب: ${EXPIRED_TTL_REASON}.`));
+  const en = customerMessageEn(e, 'Massage').body;
+  assert.ok(en.includes('Reason: the booking was not confirmed in time.') && !/[\u0600-\u06FF]/.test(en));
+  assert.ok(!/\{[a-z_]+\}/.test(customerMessage(e).bodyAr + en), 'no placeholder left');
 });
 
 await check('unverified customer: in-app notification only, no email', async () => {
