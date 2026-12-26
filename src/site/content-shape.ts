@@ -6,6 +6,23 @@ export const HOME_SECTIONS = ['categories', 'featured', 'packages', 'steps', 're
 const LINK = /^(\/[^\s]*|https:\/\/[^\s]+)$/;
 const ISO = (v: unknown) => typeof v === 'string' && !Number.isNaN(Date.parse(v));
 
+/** What a known key answers before anyone saves it: the right shape, empty. The site then shows its built-in texts. */
+export function emptyContent(key: ContentKey): Record<string, unknown> {
+  switch (key) {
+    case 'faq':
+    case 'banners':
+      return { items: [] };
+    case 'home':
+      return { hero: { titleAr: '', subtitleAr: '', ctaAr: '' }, featuredServiceIds: [], featuredPackageIds: [], hiddenSections: [] };
+    case 'contact':
+      return { phone: '', whatsapp: '', email: '', hoursAr: '' };
+    case 'business':
+      return { legalNameAr: '', legalNameEn: '', crNumber: '', vatNumber: '', nationalAddressAr: '', nationalAddressEn: '' };
+    default:
+      return { titleAr: '', subtitleAr: '', sections: [] };
+  }
+}
+
 /** Banners still running at `now` (active and inside their optional window), in sort order. Public view. */
 export function liveBanners(body: unknown, now: Date): unknown {
   const b = (body ?? {}) as { items?: Record<string, unknown>[] };

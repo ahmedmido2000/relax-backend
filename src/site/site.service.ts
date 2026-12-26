@@ -10,7 +10,7 @@ import type { ContactMessage, ContactMessageReply, GiftCardOrder, Prisma, SiteCo
 import { GiftCardsService } from '../gift-cards/gift-cards.service.js';
 import { GiftNotifier, type GiftNoticeResult } from '../notifications/gift-notifier.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
-import { contentShapeErrors, liveBanners } from './content-shape.js';
+import { contentShapeErrors, emptyContent, liveBanners } from './content-shape.js';
 import { bookingNumbers } from '../bookings/booking-number.js';
 import {
   CONTENT_KEYS,
@@ -251,7 +251,8 @@ export class SiteService {
   async getContent(key: string, publicView = true, now: Date = new Date()): Promise<SiteContentDto> {
     if (!(CONTENT_KEYS as readonly string[]).includes(key)) throw new AppException(ErrorCode.CONTENT_NOT_FOUND, HttpStatus.NOT_FOUND);
     const row = await this.prisma.siteContent.findUnique({ where: { key } });
-    if (!row) throw new AppException(ErrorCode.CONTENT_NOT_FOUND, HttpStatus.NOT_FOUND);
+    // A page nobody has saved yet is not an error: 404 is for unknown keys only.
+    if (!row) return { key: key as ContentKey, bodyAr: emptyContent(key as ContentKey), bodyEn: null, updatedAt: null };
     return publicContent(toContentDto(row), publicView, now);
   }
 

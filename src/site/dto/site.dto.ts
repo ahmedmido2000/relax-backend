@@ -126,7 +126,7 @@ export class SiteContentDto {
   @ApiProperty({ description: 'faq: { items: [{ id, category, question, answer }] }; page:*: { titleAr, subtitleAr, sections: [{ heading, body }] }' })
   bodyAr!: Record<string, unknown>;
   @ApiProperty({ type: Object, nullable: true }) bodyEn!: Record<string, unknown> | null;
-  @ApiProperty() updatedAt!: string;
+  @ApiProperty({ type: String, nullable: true, description: 'null: never saved, bodyAr is the empty default' }) updatedAt!: string | null;
 }
 
 export class PutSiteContentDto {

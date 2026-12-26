@@ -55,10 +55,10 @@ export class PublicSiteController {
     return this.site.listContent();
   }
 
-  /** key: faq, page:about, page:privacy, page:terms, page:cancellation. */
+  /** Any content key; one never saved answers its empty default with updatedAt null. */
   @Get('content/:key')
   @ApiOkResponse({ type: SiteContentDto })
-  @ApiNotFoundError('CONTENT_NOT_FOUND')
+  @ApiNotFoundError('CONTENT_NOT_FOUND (unknown key)')
   getContent(@Param('key') key: string): Promise<SiteContentDto> {
     return this.site.getContent(key);
   }
