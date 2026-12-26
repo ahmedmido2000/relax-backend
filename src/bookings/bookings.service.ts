@@ -1060,7 +1060,7 @@ function staffNotice(kind: StaffNoticeKind, bookingId: string, service: string, 
     ASSIGNED: ['حجز جديد في جدولك', `لديك جلسة ${service} يوم ${date} الساعة ${time}.`, 'New booking in your schedule', `You have a ${service} session on ${date} at ${time}.`],
     CONFIRMED: ['تم تأكيد حجز', `تأكدت جلسة ${service} يوم ${date} الساعة ${time}.`, 'Booking confirmed', `Your ${service} session on ${date} at ${time} is confirmed.`],
     RESCHEDULED: ['تغيّر موعد حجز', `أصبح موعد جلسة ${service} يوم ${date} الساعة ${time}.`, 'Booking time changed', `Your ${service} session is now on ${date} at ${time}.`],
-    REMOVED: ['حجز نُقل إلى أخصائية أخرى', `جلسة ${service} يوم ${date} الساعة ${time} ما بقتش في جدولك.`, 'Booking moved to another specialist', `The ${service} session on ${date} at ${time} is no longer in your schedule.`],
+    REMOVED: ['حجز نُقل إلى أخصائية أخرى', `جلسة ${service} يوم ${date} الساعة ${time} لم تعد في جدولك.`, 'Booking moved to another specialist', `The ${service} session on ${date} at ${time} is no longer in your schedule.`],
     CANCELLED: ['تم إلغاء حجز', `أُلغيت جلسة ${service} يوم ${date} الساعة ${time}.`, 'Booking cancelled', `The ${service} session on ${date} at ${time} was cancelled.`],
   };
   const [titleAr, bodyAr, titleEn, bodyEn] = copy[kind];

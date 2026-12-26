@@ -170,7 +170,8 @@ await check('no token in ordinary API responses, audit rows or logs (logs carry 
       await w.api.requestPasswordReset(Object.assign(new EmailOnlyDto(), { email: EMAIL })),
     ];
   });
-  for (const r of responses) assert.deepEqual(r, { accepted: true });
+  // Only the resend answer adds its (constant) wait; no answer carries a token.
+  assert.deepEqual(responses, [{ accepted: true }, { accepted: true, retryAfterSeconds: 60 }, { accepted: true }]);
   const verification = w.devRoute.latest(w.req('127.0.0.1'), EMAIL, 'EMAIL_VERIFICATION').token;
   assert.ok(lines.length >= 1);
   for (const l of lines) {

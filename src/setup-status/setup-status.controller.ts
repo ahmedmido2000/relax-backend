@@ -3,6 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { ApiTags } from '@nestjs/swagger';
 import { Roles } from '../auth/auth.decorators.js';
 import { ApiAuthErrors } from '../common/swagger.js';
+import { MailModule } from '../mail/mail.module.js';
 import { MAIL_PROVIDER, type MailProvider } from '../mail/mail.provider.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { Permissions } from '../rbac/permissions.decorator.js';
@@ -51,5 +52,5 @@ export class SetupStatusController {
   get(): Promise<SetupStatusDto> { return this.setup.status(); }
 }
 
-@Module({ controllers: [SetupStatusController], providers: [SetupStatusService] })
+@Module({ imports: [MailModule], controllers: [SetupStatusController], providers: [SetupStatusService] })
 export class SetupStatusModule {}
