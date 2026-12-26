@@ -62,6 +62,11 @@ export class AcceptedResponseDto {
   @ApiProperty({ example: true }) accepted!: true;
 }
 
+/** Always the full cooldown, never the time really left: that would tell whether the email has an account. */
+export class ResendAcceptedDto extends AcceptedResponseDto {
+  @ApiProperty({ example: 60, description: 'Seconds to wait before asking again' }) retryAfterSeconds!: number;
+}
+
 /** POST /auth/code/request: where to send a sign-in code. */
 /** Create account by code: the customer's details, sent with the code request and again with the code. */
 export class CodeSignUpProfileDto {

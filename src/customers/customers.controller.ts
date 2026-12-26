@@ -74,6 +74,15 @@ export class CustomersController {
     return this.customers.update(user, id, dto);
   }
 
+  /** Confirms the email by hand; audited. Error: CUSTOMER_HAS_NO_EMAIL (409). */
+  @Permissions('clients:update')
+  @Post(':id/verify-email')
+  @HttpCode(200)
+  @ApiNotFoundError('CUSTOMER_NOT_FOUND')
+  verifyEmail(@CurrentUser() user: AuthUser, @Param('id') id: string): Promise<CustomerDetailDto> {
+    return this.customers.verifyEmail(user, id);
+  }
+
   @Permissions('clients:read')
   @Get(':id/notes')
   notes(@Param('id') id: string): Promise<CustomerNoteDto[]> {

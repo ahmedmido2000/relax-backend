@@ -197,6 +197,29 @@ export class CustomersService {
     return this.get(id);
   }
 
+  /**
+   * Confirms the customer's email by hand (she could not receive the link). Same effect as the link: she can sign in with
+   * her password. Links still open are closed. Repeating it changes nothing.
+   */
+  async verifyEmail(actor: AuthUser, id: string, now: Date = new Date()): Promise<CustomerDetailDto> {
+    const row = await this.findCustomer(id);
+    if (row.deletedAt) throw new AppException(ErrorCode.CUSTOMER_NOT_FOUND, HttpStatus.NOT_FOUND);
+    if (!row.email) throw new AppException(ErrorCode.CUSTOMER_HAS_NO_EMAIL, HttpStatus.CONFLICT);
+    await this.prisma.$transaction(async (tx) => {
+      const changed = await tx.user.updateMany({ where: { id, email: row.email, emailVerifiedAt: null }, data: { emailVerifiedAt: now } });
+      if (changed.count === 0) return;
+      await tx.authToken.updateMany({ where: { userId: id, purpose: 'EMAIL_VERIFICATION', usedAt: null }, data: { usedAt: now } });
+      await this.audit.record(tx, {
+        actorUserId: actor.id,
+        action: 'AUTH_EMAIL_VERIFIED_BY_ADMIN',
+        entityType: 'USER',
+        entityId: id,
+        after: { emailVerified: true },
+      });
+    });
+    return this.get(id);
+  }
+
   async listNotes(id: string): Promise<CustomerNoteDto[]> {
     const rows = await this.prisma.customerNote.findMany({ where: { customerId: id }, orderBy: { createdAt: 'desc' }, include: { author: { select: { name: true } } } });
     return rows.map((n) => ({ id: n.id, body: n.body, authorName: n.author.name, createdAt: n.createdAt.toISOString() }));

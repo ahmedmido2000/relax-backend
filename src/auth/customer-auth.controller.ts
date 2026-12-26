@@ -5,8 +5,8 @@ import { ApiAcceptedResponse, ApiBadRequestResponse, ApiOkResponse, ApiTags } fr
 import { LoginRateLimit } from '../common/rate-limit.js';
 import { ApiRateLimitError, ApiValidationError, ErrorResponseDto } from '../common/swagger.js';
 import { Public } from './auth.decorators.js';
-import { CustomerAuthService } from './customer-auth.service.js';
-import { AcceptedResponseDto, EmailOnlyDto, RegisterCustomerDto, ResetPasswordDto, TokenDto } from './dto/customer-auth.dto.js';
+import { CustomerAuthService, TOKEN_COOLDOWN_MS } from './customer-auth.service.js';
+import { AcceptedResponseDto, EmailOnlyDto, RegisterCustomerDto, ResendAcceptedDto, ResetPasswordDto, TokenDto } from './dto/customer-auth.dto.js';
 
 const ACCEPTED: AcceptedResponseDto = { accepted: true };
 
@@ -47,12 +47,12 @@ export class CustomerAuthController {
   @LoginRateLimit()
   @Post('verify-email/resend')
   @HttpCode(202)
-  @ApiAcceptedResponse({ type: AcceptedResponseDto })
+  @ApiAcceptedResponse({ type: ResendAcceptedDto })
   @ApiValidationError()
   @ApiRateLimitError()
-  async resendVerification(@Body() dto: EmailOnlyDto): Promise<AcceptedResponseDto> {
+  async resendVerification(@Body() dto: EmailOnlyDto): Promise<ResendAcceptedDto> {
     await this.customers.resendVerification(dto.email);
-    return ACCEPTED;
+    return { ...ACCEPTED, retryAfterSeconds: TOKEN_COOLDOWN_MS / 1000 };
   }
 
   @Public()

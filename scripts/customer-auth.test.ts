@@ -236,7 +236,9 @@ await check('resend / reset request: unknown, verified, admin and staff emails g
     await controller.requestPasswordReset(e('admin@relax.sa')),
     await controller.requestPasswordReset(e('staff@relax.sa')),
   ];
-  for (const a of answers) assert.deepEqual(a, { accepted: true });
+  // The wait is a constant, so it cannot tell a pending account from an unknown email.
+  for (const a of answers.slice(0, 3)) assert.deepEqual(a, { accepted: true, retryAfterSeconds: TOKEN_COOLDOWN_MS / 1000 });
+  for (const a of answers.slice(3)) assert.deepEqual(a, { accepted: true });
   assert.equal(w.mail.sent.length, 0);
   assert.deepEqual(await controller.requestPasswordReset(e('sara@example.com')), { accepted: true });
   assert.equal(w.mail.sent.length, 1, 'only an existing customer receives a reset email');

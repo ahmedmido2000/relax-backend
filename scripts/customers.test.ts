@@ -57,7 +57,7 @@ await check('route: GET /customers is ADMIN-only, not public, and has no write h
   assert.ok(!r.getAllAndOverride(IS_PUBLIC_KEY, [handler, CustomersController]));
   assert.equal(Reflect.getMetadata('path', CustomersController), 'customers');
   const handlers = Object.getOwnPropertyNames(CustomersController.prototype).filter((n) => n !== 'constructor');
-  assert.deepEqual(handlers, ['list', 'get', 'update', 'notes', 'addNote', 'deleteNote']);
+  assert.deepEqual(handlers, ['list', 'get', 'update', 'verifyEmail', 'notes', 'addNote', 'deleteNote']);
   assert.equal(Reflect.getMetadata('method', handler), 0, 'RequestMethod.GET');
 });
 
@@ -69,6 +69,34 @@ await check('query validation: q trimmed (max 100), page >= 1, pageSize 1..100, 
   for (const bad of [{ page: '0' }, { pageSize: '101' }, { pageSize: '0' }, { page: 'x' }, { q: 'x'.repeat(101) }, { role: 'ADMIN' }]) {
     await assert.rejects(query(bad), JSON.stringify(bad));
   }
+});
+
+await check('confirm email by hand: verifies once, closes open links, audited; refused without an email or for a non-customer', async () => {
+  const world = (over: Record<string, unknown>) => {
+    const r = { ...row({ emailVerifiedAt: null }), role: 'CLIENT', ...over };
+    const audits: { action: string; actorUserId: string }[] = [];
+    let closed = 0;
+    const db = {
+      user: {
+        findUnique: async () => ({ ...r }),
+        updateMany: async ({ data }: { data: object }) => (r.emailVerifiedAt ? { count: 0 } : (Object.assign(r, data), { count: 1 })),
+      },
+      authToken: { updateMany: async () => { closed++; return { count: 1 }; } },
+      $transaction: (fn: (tx: unknown) => Promise<unknown>) => fn(db),
+    };
+    const service = new CustomersService(db as never, { record: async (_tx: unknown, a: never) => { audits.push(a); } } as never);
+    service.get = (async () => ({ ...r })) as never;
+    return { r, audits, closed: () => closed, run: () => service.verifyEmail({ id: 'adm-1', role: 'ADMIN' } as never, 'cust-1') };
+  };
+  const ok = world({});
+  await ok.run();
+  await ok.run();
+  assert.ok(ok.r.emailVerifiedAt);
+  assert.deepEqual([ok.audits.map((a) => [a.action, a.actorUserId]), ok.closed()], [[['AUTH_EMAIL_VERIFIED_BY_ADMIN', 'adm-1']], 1]);
+  const code = (c: string) => (e: { getResponse?: () => { error?: { code?: string } } }) => e.getResponse?.().error?.code === c;
+  await assert.rejects(world({ email: null }).run(), code('CUSTOMER_HAS_NO_EMAIL'));
+  await assert.rejects(world({ role: 'ADMIN' }).run(), code('CUSTOMER_NOT_FOUND'));
+  await assert.rejects(world({ deletedAt: new Date() }).run(), code('CUSTOMER_NOT_FOUND'));
 });
 
 await check('defaults: CLIENT accounts only, page 1 of 20, newest first; one count + one page query', async () => {

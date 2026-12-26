@@ -62,9 +62,11 @@ export class AuthController {
   /** Which code channels work right now (SMS needs the provider's keys), so the site opens on one that delivers. */
   @Public()
   @Get('code/channels')
-  @ApiOkResponse({ schema: { example: { email: true, phone: false } } })
-  codeChannels(): { email: boolean; phone: boolean } {
-    return this.codes.channels();
+  @ApiOkResponse({ schema: { example: { email: true, phone: false, emailVerification: 'available' } } })
+  codeChannels(): { email: boolean; phone: boolean; emailVerification: 'available' | 'unavailable' } {
+    const channels = this.codes.channels();
+    // Whether verification links can be sent at all (says nothing about any account).
+    return { ...channels, emailVerification: channels.email ? 'available' : 'unavailable' };
   }
 
   /** Checks the code and signs in (a first sign-in creates the customer account; `isNew` tells the site to ask for a name). */
