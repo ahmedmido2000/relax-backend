@@ -256,6 +256,22 @@ await check('service: busy source (bookings) prevents overlapping assignments', 
   assert.ok(r.slots.every((s) => s.availableStaffCount === 1));
   assert.deepEqual(await service.staffAvailableAt({ ...q(), startTime: '10:00' }, NOW), ['st-b']);
 });
+await check('staff options: every active specialist of the branch, free first, the others with the reason', async () => {
+  const list = async (w: ReturnType<typeof world>, over: Record<string, unknown> = {}, now = NOW) =>
+    Object.fromEntries((await w.service.staffOptions({ ...q(), startTime: '10:00', ...over } as never, undefined, now)).map((s) => [s.staffId, s.reason]));
+  assert.deepEqual(await list(world()), { 'st-a': null, 'st-b': null, 'st-no-service': 'NOT_QUALIFIED' });
+  assert.deepEqual(await list(world(), { startTime: '20:00' }), { 'st-a': 'OUTSIDE_SHIFT', 'st-b': 'OUTSIDE_SHIFT', 'st-no-service': 'NOT_QUALIFIED' });
+  const w = world({ busyIntervals: async () => new Map([['st-b', [{ start: 600, end: 660 }]]]) });
+  w.db.tables.staffScheduleException!.push({ id: 'e1', staffId: 'st-a', date: d(DATE), dayOff: true, cancelledAt: null });
+  assert.deepEqual(await list(w), { 'st-a': 'TIME_OFF', 'st-b': 'BUSY', 'st-no-service': 'NOT_QUALIFIED' });
+  assert.deepEqual((await w.service.staffOptions({ ...q(), startTime: '11:00' } as never, undefined, NOW)).map((s) => s.staffId)[0], 'st-b', 'free first');
+  const leave = world();
+  leave.db.tables.staffTimeOff!.push({ id: 't1', staffId: 'st-a', startDate: d(DATE), endDate: d(DATE), startTime: null, endTime: null, cancelledAt: null });
+  assert.equal((await list(leave))['st-a'], 'TIME_OFF');
+  assert.equal((await list(world(), {}, new Date('2026-12-01T06:30:00Z')))['st-a'], 'TOO_SOON', '09:30 in Riyadh is under an hour before 10:00');
+  await rejects(world().service.staffOptions({ ...q(), startTime: '10:00' } as never, ['br-other'], NOW), 'BRANCH_SCOPE_FORBIDDEN', 403);
+  await rejects(world().service.staffOptions({ serviceId: 'srv', date: DATE, startTime: '10:00' } as never, undefined, NOW), 'VALIDATION_FAILED', 400);
+});
 await check('service: invalid, past and beyond-horizon dates -> 400 INVALID_DATE_RANGE', async () => {
   const { service } = world();
   await rejects(service.getSlots(q({ date: '2026-02-30' }), NOW), 'INVALID_DATE_RANGE', 400);
@@ -299,6 +315,8 @@ await check('routes: slots are public (read-only GET); branch hours are ADMIN-on
   assert.deepEqual(reflector.getAllAndOverride(ROLES_KEY, [BranchHoursController.prototype.set, BranchHoursController]), ['ADMIN']);
   assert.deepEqual(reflector.getAllAndOverride(ROLES_KEY, [BranchHoursController.prototype.get, BranchHoursController]), ['ADMIN']);
   assert.ok(!reflector.get(IS_PUBLIC_KEY, BranchHoursController.prototype.set));
+  assert.ok(!reflector.get(IS_PUBLIC_KEY, AvailabilityController.prototype.staff));
+  assert.deepEqual(reflector.get(ROLES_KEY, AvailabilityController.prototype.staff), ['ADMIN']);
 });
 
 console.log(`\n${passed} checks passed`);

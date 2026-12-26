@@ -60,6 +60,8 @@ export const ErrorCode = {
   AUTH_PASSWORD_REUSED: 'AUTH_PASSWORD_REUSED',
   // W2: staff
   STAFF_NOT_FOUND: 'STAFF_NOT_FOUND',
+  /** The chosen specialist is not free at that time (dashboard: move / reassign a booking). */
+  STAFF_NOT_AVAILABLE: 'STAFF_NOT_AVAILABLE',
   WORK_SCHEDULE_NOT_FOUND: 'WORK_SCHEDULE_NOT_FOUND',
   SESSION_PLAN_NOT_FOUND: 'SESSION_PLAN_NOT_FOUND',
   CAMPAIGN_NOT_FOUND: 'CAMPAIGN_NOT_FOUND',

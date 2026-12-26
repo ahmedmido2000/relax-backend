@@ -31,6 +31,27 @@ export class AvailabilityQueryDto {
   extraServiceIds?: string[];
 }
 
+/** Dashboard: who can take a visit at one start time. With bookingId the visit is that booking's own. */
+export class StaffOptionsQueryDto {
+  @ApiPropertyOptional({ description: 'The booking being moved: its service, add-ons, extras and branch are used, and it does not block its own time' })
+  @IsOptional() @IsString() @MinLength(1) @MaxLength(100) bookingId?: string;
+  @ApiPropertyOptional({ description: 'Without bookingId: exactly one of serviceId / packageId' }) @IsOptional() @IsString() @MinLength(1) @MaxLength(100) serviceId?: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() @MinLength(1) @MaxLength(100) packageId?: string;
+  @ApiPropertyOptional({ description: 'Required without bookingId' }) @IsOptional() @IsString() @MinLength(1) @MaxLength(100) branchId?: string;
+  @ApiProperty({ example: '2026-12-01' }) @Matches(/^\d{4}-\d{2}-\d{2}$/) date!: string;
+  @ApiProperty({ example: '18:00' }) @Matches(TIME) startTime!: string;
+}
+
+export const STAFF_UNAVAILABLE_REASONS = ['OUTSIDE_SHIFT', 'TIME_OFF', 'BUSY', 'NOT_QUALIFIED', 'TOO_SOON'] as const;
+export type StaffUnavailableReason = (typeof STAFF_UNAVAILABLE_REASONS)[number];
+export class StaffOptionDto {
+  @ApiProperty() staffId!: string;
+  @ApiProperty() nameAr!: string;
+  @ApiProperty() available!: boolean;
+  @ApiProperty({ enum: STAFF_UNAVAILABLE_REASONS, nullable: true, type: String, description: 'null when available. TOO_SOON: the start is past or under the minimum notice' })
+  reason!: StaffUnavailableReason | null;
+}
+
 export class SlotDto {
   @ApiProperty({ example: '10:00' }) startTime!: string;
   @ApiProperty({ example: '11:30' }) endTime!: string;

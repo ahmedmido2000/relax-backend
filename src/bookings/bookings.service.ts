@@ -686,7 +686,9 @@ export class BookingsService {
     const pick = (ids: string[]) =>
       dto.staffId ? ids.filter((x) => x === dto.staffId) : [...ids].sort((a, b) => (a === booking.staffId ? -1 : b === booking.staffId ? 1 : a.localeCompare(b)));
     const candidates = pick(await this.availability.staffAvailableAt(query, now));
-    if (candidates.length === 0) throw slotUnavailable();
+    // A chosen specialist who is not free gets her own code: another time or another specialist would work.
+    const refused = () => (dto.staffId ? new AppException(ErrorCode.STAFF_NOT_AVAILABLE, HttpStatus.CONFLICT) : slotUnavailable());
+    if (candidates.length === 0) throw refused();
     const start = toMinutes(startTime);
     const end = start + booking.durationMinutes;
     const startsAt = new Date(toInstant(date, start));
@@ -729,7 +731,7 @@ export class BookingsService {
         await this.staffMoveNotices(tx, booking, staffId, moved);
         return;
       }
-      throw slotUnavailable();
+      throw refused();
     });
     if (timeChanged || newStaffId !== booking.staffId) {
       await this.notifier?.email(bookingEvent(timeChanged ? 'BOOKING_RESCHEDULED' : 'BOOKING_STAFF_CHANGED', { ...booking, date: toDbDate(date), startTime }));

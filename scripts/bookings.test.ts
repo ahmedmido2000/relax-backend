@@ -398,6 +398,16 @@ await check('race: time-off committed after the availability pre-check is caught
   assert.ok(calls >= 2, 'availability re-checked under the staff lock');
 });
 
+await check('admin move: a chosen specialist who is not free -> STAFF_NOT_AVAILABLE; staff options ignore the booking itself', async () => {
+  const w = await scheduleWorld();
+  const id = w.booking!.id;
+  const before = await w.availability.staffOptions({ bookingId: id, date: DATE, startTime: w.booking!.startTime }, undefined, NOW);
+  assert.equal(before.find((s) => s.staffId === 'st-a')?.available, true, 'her own booking does not make her busy');
+  await rejects(w.service.adminMove(admin, id, { startTime: '23:00', staffId: 'st-a' }, NOW), 'STAFF_NOT_AVAILABLE', 409);
+  await rejects(w.service.adminMove(admin, id, { startTime: '23:00' }, NOW), 'BOOKING_SLOT_UNAVAILABLE', 409);
+  await rejects(w.availability.staffOptions({ bookingId: 'ghost', date: DATE, startTime: '10:00' }, undefined, NOW), 'BOOKING_NOT_FOUND', 404);
+});
+
 await check('exception cancellation: refused when the weekly schedule would not cover a booking; allowed when it does', async () => {
   const day = weekdayOf(DATE);
   // Conflict: the exception (09:00-12:00) is what covers the 10:00 booking; the weekly shift is only 12:00-14:00.

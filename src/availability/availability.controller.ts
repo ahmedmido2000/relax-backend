@@ -1,9 +1,10 @@
 import { Body, Controller, Get, Param, Put, Query } from '@nestjs/common';
 import { ApiBadRequestResponse, ApiOkResponse, ApiTags } from '@nestjs/swagger';
-import { Public, Roles } from '../auth/auth.decorators.js';
+import { CurrentUser, Public, Roles, type AuthUser } from '../auth/auth.decorators.js';
 import { ApiAuthErrors, ApiNotFoundError, ApiValidationError, ErrorResponseDto } from '../common/swagger.js';
 import { AvailabilityService } from './availability.service.js';
-import { AvailabilityQueryDto, AvailabilityResponseDto, BranchHoursRangeDto, SetBranchHoursDto } from './dto/availability.dto.js';
+import { AvailabilityQueryDto, AvailabilityResponseDto, BranchHoursRangeDto, SetBranchHoursDto, StaffOptionDto, StaffOptionsQueryDto } from './dto/availability.dto.js';
+import { branchScope } from '../rbac/access.js';
 import { Permissions } from '../rbac/permissions.decorator.js';
 
 /** P3: public booking slots. Staff identities are never exposed (no public staff directory). */
@@ -20,6 +21,18 @@ export class AvailabilityController {
   @ApiNotFoundError('SERVICE_NOT_FOUND or BRANCH_NOT_FOUND (also when inactive)')
   slots(@Query() query: AvailabilityQueryDto): Promise<AvailabilityResponseDto> {
     return this.availability.getSlots(query);
+  }
+
+  /** Dashboard: all active specialists of the branch at one start time, with the reason when one cannot take it. */
+  @Permissions('bookings:update')
+  @Roles('ADMIN')
+  @Get('staff')
+  @ApiAuthErrors()
+  @ApiOkResponse({ type: [StaffOptionDto] })
+  @ApiValidationError()
+  @ApiNotFoundError('BOOKING_NOT_FOUND, SERVICE_NOT_FOUND or BRANCH_NOT_FOUND')
+  staff(@CurrentUser() user: AuthUser, @Query() query: StaffOptionsQueryDto): Promise<StaffOptionDto[]> {
+    return this.availability.staffOptions(query, branchScope(user.access, 'bookings:update'));
   }
 }
 

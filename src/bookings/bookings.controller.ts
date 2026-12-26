@@ -93,7 +93,7 @@ export class BookingsController {
   @ApiOkResponse({ type: AdminBookingDto })
   @ApiValidationError()
   @ApiNotFoundError('BOOKING_NOT_FOUND')
-  @ApiConflictResponse({ type: ErrorResponseDto, description: 'BOOKING_SLOT_UNAVAILABLE or BOOKING_INVALID_TRANSITION' })
+  @ApiConflictResponse({ type: ErrorResponseDto, description: 'STAFF_NOT_AVAILABLE, BOOKING_SLOT_UNAVAILABLE or BOOKING_INVALID_TRANSITION' })
   move(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: AdminMoveBookingDto): Promise<AdminBookingDto> {
     return this.bookings.adminMove(user, id, dto, undefined, branchScope(user.access, 'bookings:update'));
   }

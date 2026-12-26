@@ -2,7 +2,7 @@ import { HttpStatus, Inject, Injectable } from '@nestjs/common';
 import { AppException } from '../common/app.exception.js';
 import { ErrorCode } from '../common/error-codes.js';
 import { PrismaService } from '../prisma/prisma.service.js';
-import { addDays, BUSINESS_TIMEZONE, findShiftOverlap, fromDbDate, isLocalDate, isValidShift, toDbDate, weekdayOf } from '../staff/staff-rules.js';
+import { addDays, BUSINESS_TIMEZONE, findShiftOverlap, fromDbDate, isLocalDate, isValidShift, toDbDate, toMinutes, weekdayOf } from '../staff/staff-rules.js';
 import {
   BUSINESS_UTC_OFFSET,
   DAY_MINUTES,
@@ -14,7 +14,8 @@ import {
   type Interval,
   type TimeRange,
 } from './availability-engine.js';
-import type { AvailabilityResponseDto, BranchHoursRangeDto } from './dto/availability.dto.js';
+import { assertInScope, type BranchScope } from '../rbac/access.js';
+import type { AvailabilityResponseDto, BranchHoursRangeDto, StaffOptionDto, StaffOptionsQueryDto, StaffUnavailableReason } from './dto/availability.dto.js';
 
 /** Defaults for the beta (not business decisions stored in settings yet). */
 export const SLOT_INTERVAL_MINUTES = 30;
@@ -97,6 +98,50 @@ export class AvailabilityService {
     return staffForSlot(input, query.startTime);
   }
 
+  /**
+   * Dashboard: every active specialist of the branch at one start time, free ones first, the others with the reason.
+   * Uses the same day input and engine as booking, so "available" here is exactly what a booking or a move accepts.
+   */
+  async staffOptions(q: StaffOptionsQueryDto, scope?: BranchScope, now: Date = new Date()): Promise<StaffOptionDto[]> {
+    let visit: AvailabilityQuery;
+    if (q.bookingId) {
+      const b = await this.prisma.booking.findUnique({ where: { id: q.bookingId } });
+      if (!b) throw new AppException(ErrorCode.BOOKING_NOT_FOUND, HttpStatus.NOT_FOUND);
+      const addons = await this.prisma.bookingAddon.findMany({ where: { bookingId: b.id } });
+      const extras = Array.isArray(b.extraServices) ? (b.extraServices as unknown as { serviceId: string }[]) : [];
+      visit = {
+        ...(b.packageId ? { packageId: b.packageId } : { serviceId: b.serviceId }),
+        branchId: b.branchId, date: q.date, addonIds: addons.map((a) => a.addonId), extraServiceIds: extras.map((e) => e.serviceId), excludeBookingId: b.id,
+      };
+    } else {
+      if (!q.branchId) throw new AppException(ErrorCode.VALIDATION_FAILED, HttpStatus.BAD_REQUEST, { fields: [{ field: 'branchId', errors: ['isNotEmpty'] }] });
+      visit = { serviceId: q.serviceId, packageId: q.packageId, branchId: q.branchId, date: q.date };
+    }
+    assertInScope(scope, visit.branchId);
+    const { input, qualifiedIds } = await this.buildDayInput(visit, now);
+    const status = computeDayAvailability(input).status;
+    if (status === 'PAST_DATE' || status === 'BEYOND_HORIZON') {
+      throw new AppException(ErrorCode.INVALID_DATE_RANGE, HttpStatus.BAD_REQUEST, { reason: status, maxDaysAhead: MAX_DAYS_AHEAD });
+    }
+    const free = new Set(staffForSlot(input, q.startTime));
+    const tooSoon = Date.parse(toInstant(q.date, toMinutes(q.startTime))) < now.getTime() + MIN_LEAD_MINUTES * 60_000;
+    const why = (staffId: string): StaffUnavailableReason => {
+      if (!qualifiedIds.includes(staffId)) return 'NOT_QUALIFIED';
+      if (tooSoon) return 'TOO_SOON';
+      const s = input.staff.find((x) => x.staffId === staffId);
+      if (!s) return 'BUSY'; // her own daily limit or the branch's is reached
+      const fits = (over: Partial<typeof s>) => staffForSlot({ ...input, staff: [{ ...s, ...over }] }, q.startTime).length > 0;
+      if (fits({ busy: [] })) return 'BUSY';
+      // A day off entered as a schedule exception is time off too.
+      if (fits({ busy: [], timeOff: [], exception: s.exception?.dayOff ? null : s.exception })) return 'TIME_OFF';
+      return 'OUTSIDE_SHIFT';
+    };
+    const rows = await this.prisma.staff.findMany({ where: { branchId: visit.branchId, active: true } });
+    return rows
+      .map((s) => ({ staffId: s.id, nameAr: s.nameAr, available: free.has(s.id), reason: free.has(s.id) ? null : why(s.id) }))
+      .sort((a, b) => Number(b.available) - Number(a.available) || (a.nameAr ?? '').localeCompare(b.nameAr ?? '', 'ar'));
+  }
+
   // ───────────── Admin: branch hours ─────────────
 
   async getBranchHours(branchId: string): Promise<BranchHoursRangeDto[]> {
@@ -169,7 +214,7 @@ export class AvailabilityService {
     };
   }
 
-  private async buildDayInput(query: AvailabilityQuery, now: Date): Promise<{ input: DayAvailabilityInput }> {
+  private async buildDayInput(query: AvailabilityQuery, now: Date): Promise<{ input: DayAvailabilityInput; qualifiedIds: string[] }> {
     if (!isLocalDate(query.date)) throw new AppException(ErrorCode.INVALID_DATE_RANGE, HttpStatus.BAD_REQUEST, { reason: 'INVALID_DATE' });
 
     const { serviceIds, durationMinutes } = await this.resolveOffer(query);
@@ -231,6 +276,8 @@ export class AvailabilityService {
     });
 
     return {
+      /** Active specialists of the branch who do everything in the visit, before daily limits. */
+      qualifiedIds: staffRows.map((s) => s.id),
       input: {
         date: query.date,
         now,
