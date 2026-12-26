@@ -23,6 +23,12 @@ export class RescheduleBookingDto {
   @ApiProperty({ example: '11:00' }) @Matches(/^([01]\d|2[0-3]):[0-5]\d$/) startTime!: string;
 }
 
+/** The visit's address written at booking time (not saved to the customer's addresses); its city is the branch's. */
+export class VisitAddressDto {
+  @ApiPropertyOptional({ example: 'النرجس', description: 'District name' }) @IsOptional() @Trim() @IsString() @MaxLength(100) neighborhood?: string;
+  @ApiProperty({ example: 'شارع الأمير سلطان، مبنى 12، الدور 3' }) @Trim() @IsString() @MinLength(3) @MaxLength(500) details!: string;
+}
+
 export class CreateBookingDto {
   /** Exactly one of serviceId / packageId. */
   @ApiPropertyOptional() @IsOptional() @IsString() @MinLength(1) @MaxLength(100) serviceId?: string;
@@ -51,6 +57,8 @@ export class CreateBookingDto {
   @ApiPropertyOptional() @IsOptional() @IsString() @MinLength(1) @MaxLength(100) staffId?: string;
   /** Site: one of the customer's saved addresses (GET /me/addresses); its city must be the branch's city. A copy is kept on the booking. */
   @ApiPropertyOptional() @IsOptional() @IsString() @MinLength(1) @MaxLength(100) addressId?: string;
+  /** Instead of addressId: an address typed for this visit. Customers must send one of the two (ADDRESS_REQUIRED). */
+  @ApiPropertyOptional({ type: () => VisitAddressDto }) @IsOptional() @ValidateNested() @Type(() => VisitAddressDto) visitAddress?: VisitAddressDto;
   /** F2: optional coupon. Trimmed and uppercased; empty = none. The server validates and prices it (never the client). */
   @ApiPropertyOptional({ example: 'RAMADAN15' })
   @IsOptional()

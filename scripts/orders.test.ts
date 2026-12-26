@@ -60,6 +60,9 @@ check('documents: type by content, display name cleaned', () => {
 check('order status from its visits', () => {
   const v = (status: string, total: number, paid: number) => ({ status, totalPayable: D(total), paidAmount: D(paid) });
   assert.equal(orderStatusOf([v('PENDING', 100, 0)]).status, 'UNPAID');
+  assert.equal(orderStatusOf([v('PENDING', 0, 0)]).status, 'PAID'); // fully discounted
+  assert.equal(orderStatusOf([v('CANCELLED', 0, 0)]).status, 'CANCELLED');
+  assert.equal(orderStatusOf([]).status, 'UNPAID');
   assert.equal(orderStatusOf([v('PENDING', 100, 40)]).status, 'PARTIALLY_PAID');
   assert.equal(orderStatusOf([v('CONFIRMED', 100, 100), v('CANCELLED', 50, 0)]).status, 'PAID');
   assert.equal(orderStatusOf([v('CANCELLED', 100, 0), v('NO_SHOW', 50, 0)]).status, 'CANCELLED');

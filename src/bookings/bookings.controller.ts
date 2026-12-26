@@ -4,7 +4,7 @@ import { setTotal } from '../common/paging.js';
 import { ApiConflictResponse, ApiCreatedResponse, ApiOkResponse, ApiTags } from '@nestjs/swagger';
 import { CurrentUser, Roles, type AuthUser } from '../auth/auth.decorators.js';
 import { ApiAuthErrors, ApiNotFoundError, ApiValidationError, ErrorResponseDto } from '../common/swagger.js';
-import { BookingsService } from './bookings.service.js';
+import { assertVisitAddress, BookingsService } from './bookings.service.js';
 import {
   AdminBookingDto,
   AdminBookingQueryDto,
@@ -38,6 +38,7 @@ export class BookingsController {
   @ApiNotFoundError('SERVICE_NOT_FOUND or BRANCH_NOT_FOUND')
   @ApiConflictResponse({ type: ErrorResponseDto, description: 'BOOKING_SLOT_UNAVAILABLE' })
   create(@CurrentUser() user: AuthUser, @Body() dto: CreateBookingDto): Promise<CustomerBookingDto> {
+    assertVisitAddress(dto);
     return this.bookings.create(user, dto);
   }
 

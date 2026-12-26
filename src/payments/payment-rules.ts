@@ -18,7 +18,9 @@ export function outstandingAmount(total: Decimal, confirmed: Decimal, pending: D
   return open.isNegative() ? new Prisma.Decimal(0) : open;
 }
 
+/** Nothing to pay (a fully discounted or free booking) counts as paid, so it can be reviewed and closed. */
 export function bookingPaymentStatus(total: Decimal, paid: Decimal): BookingPaymentStatus {
+  if (total.lte(0)) return 'PAID';
   if (paid.lte(0)) return 'UNPAID';
   return paid.gte(total) ? 'PAID' : 'PARTIALLY_PAID';
 }

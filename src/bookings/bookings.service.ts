@@ -22,6 +22,7 @@ import { normalizeSaudiMobile, phoneSearchTerm } from '../account/dto/account.dt
 import { BookingSettingsService } from './booking-settings.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { calculateOrderPricing, type AutomaticDiscountDefinition, type PricingBreakdown } from '../pricing/pricing-engine.js';
+import { bookingPaymentStatus } from '../payments/payment-rules.js';
 import { creditLoyaltyIfEarned } from '../loyalty/loyalty-earning.js';
 import { earnCommissionIfEligible } from '../commissions/commission-earning.js';
 import { assertInScope, scopedBranchFilter, type BranchScope } from '../rbac/access.js';
@@ -44,6 +45,7 @@ import type {
   BookingRefundDto, CancelPreviewDto, CustomerBookingDto,
   CustomerContactDto,
   StaffBookingDto,
+  VisitAddressDto,
   BookingGiftDto,
 } from './dto/booking.dto.js';
 
@@ -51,6 +53,11 @@ import type {
 export const VAT_RATE = 0.15;
 
 type Db = Prisma.TransactionClient | PrismaService;
+
+/** Every visit is at the customer's home, so a customer's booking needs a saved address or one typed for the visit. */
+export function assertVisitAddress(dto: Pick<CreateBookingDto, 'addressId' | 'visitAddress'>): void {
+  if (!dto.addressId && !dto.visitAddress) throw new AppException(ErrorCode.ADDRESS_REQUIRED, HttpStatus.BAD_REQUEST);
+}
 
 /**
  * Batch 3b: a customer may hold at most this many active (PENDING or CONFIRMED) upcoming bookings, and never two
@@ -61,6 +68,9 @@ export const MAX_ACTIVE_BOOKINGS_PER_CUSTOMER = 3;
 /** Rejection reason recorded on pending payment requests when their booking is cancelled. */
 export { BOOKING_CANCELLED_PAYMENT_REASON };
 type BookingRow = Booking & { addons: BookingAddon[]; refunds: BookingRefundDto[]; /** Confirmed online payments, only while it can still be cancelled. */ onlinePaid: Prisma.Decimal[]; onlineTo: 'CARD' | 'TABBY'; sessionPaid: Prisma.Decimal };
+
+/** Address typed for one visit, kept on the booking only. */
+type VisitAddressSnapshot = Omit<AddressDto, 'id' | 'isDefault' | 'createdAt'>;
 
 /** Dashboard: how an admin-entered booking differs from a site booking. */
 export interface CreateOptions {
@@ -149,6 +159,18 @@ export class BookingsService {
     }
     await this.notifyStaff(tx, before.staffId, 'REMOVED', before);
     await this.notifyStaff(tx, newStaffId, 'ASSIGNED', after);
+  }
+
+  /** The address typed for one visit, in the shape of a saved address (the district is linked when the city has it). */
+  private async typedAddress(branchId: string, typed: VisitAddressDto): Promise<VisitAddressSnapshot | null> {
+    const branch = await this.prisma.branch.findUnique({ where: { id: branchId }, select: { cityId: true, city: { select: { nameAr: true } } } });
+    if (!branch) return null; // the availability check right after this refuses the unknown branch
+    const name = typed.neighborhood?.trim() || null;
+    const known = name ? await this.prisma.neighborhood.findFirst({ where: { cityId: branch.cityId, nameAr: name }, select: { id: true } }) : null;
+    return {
+      labelAr: '', cityId: branch.cityId, cityNameAr: branch.city.nameAr, neighborhoodId: known?.id ?? null, neighborhoodNameAr: name,
+      details: typed.details, mapUrl: null, latitude: null, longitude: null,
+    };
   }
 
   /** Catalog data for a request (prices from the current catalog; the client never sends amounts). */
@@ -261,12 +283,15 @@ export class BookingsService {
     const earlier = await replay();
     if (earlier) return earlier;
     // Site: the saved address must be the caller's and in the branch's city; the booking keeps a copy of it.
-    let address: { id: string; snapshot: AddressDto } | null = null;
+    let address: { id: string | null; snapshot: AddressDto | VisitAddressSnapshot } | null = null;
     if (dto.addressId) {
       if (!this.account) throw new AppException(ErrorCode.ADDRESS_NOT_FOUND, HttpStatus.NOT_FOUND);
       address = await this.account.addressSnapshot(customer.id, dto.addressId);
       const branch = await this.prisma.branch.findUnique({ where: { id: dto.branchId }, select: { cityId: true } });
       if (branch && branch.cityId !== address.snapshot.cityId) throw new AppException(ErrorCode.ADDRESS_CITY_MISMATCH, HttpStatus.BAD_REQUEST);
+    } else if (dto.visitAddress) {
+      const snapshot = await this.typedAddress(dto.branchId, dto.visitAddress);
+      address = snapshot && { id: null, snapshot };
     }
     this.assertDiscountsAllowed(dto);
     // Management (2026-12-17): a customer may pick the specialist only when the dashboard allows it.
@@ -363,7 +388,8 @@ export class BookingsService {
             completionCode: newCompletionCode(),
             availabilityOverridden: override,
             paidAmount: new Prisma.Decimal(0),
-            paymentStatus: 'UNPAID', // P5: updated only by confirmed manual payments
+            // P5: updated only by confirmed payments; a booking with nothing to pay starts as paid.
+            paymentStatus: bookingPaymentStatus(moneyFromApi(p.totalPayable), new Prisma.Decimal(0)),
             serviceNameAr: visitName(service, extras),
             servicePrice: service.price,
             extraServices: extras.length

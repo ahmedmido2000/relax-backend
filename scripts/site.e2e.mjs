@@ -182,7 +182,7 @@ if (slot) {
   }
   ok(`package ${pkg.slug} has slots in ${branch.id}`, !!pslot);
   if (pslot) {
-    const pbk = await pb('POST', '/bookings', { packageId: pkg.id, branchId: branch.id, date: pdate, startTime: pslot.startTime, requestId: `site-pkg-${stamp}` });
+    const pbk = await pb('POST', '/bookings', { packageId: pkg.id, branchId: branch.id, date: pdate, startTime: pslot.startTime, visitAddress: { details: 'DEMO-DATA شارع التجربة' }, requestId: `site-pkg-${stamp}` });
     ok('package booking -> 201', pbk.status === 201, `${pbk.status} ${pbk.data?.error?.code ?? ''}`);
     const total = pbk.data?.pricing?.totalPayable;
     ok('booking response carries pricing.totalPayable', total > 0, `${total}`);

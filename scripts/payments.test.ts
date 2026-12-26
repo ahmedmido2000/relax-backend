@@ -321,6 +321,7 @@ await check('booking integration: customer booking view shows paymentStatus and 
   assert.equal(view.status, 'PENDING');
   assert.equal(bookingPaymentStatus(D(400.5), D(0)), 'UNPAID');
   assert.equal(bookingPaymentStatus(D(400.5), D(400.5)), 'PAID');
+  assert.equal(bookingPaymentStatus(D(0), D(0)), 'PAID'); // fully discounted: nothing to pay
 });
 
 await check('routes: customer payment routes are CLIENT-only; review routes ADMIN-only; none public', () => {

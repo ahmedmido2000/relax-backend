@@ -1,7 +1,7 @@
 import { HttpStatus, Injectable } from '@nestjs/common';
 import type { AuthUser } from '../auth/auth.decorators.js';
 import { AuditService } from '../audit/audit.service.js';
-import { BookingsService } from '../bookings/bookings.service.js';
+import { assertVisitAddress, BookingsService } from '../bookings/bookings.service.js';
 import { AppException } from '../common/app.exception.js';
 import { ErrorCode } from '../common/error-codes.js';
 import { moneyFromApi, moneyToApi } from '../common/money.js';
@@ -57,6 +57,7 @@ export class OrdersService {
     const requestKey = dto.requestId ?? null;
     const prior = requestKey ? await this.prisma.order.findUnique({ where: { customerId_requestKey: { customerId: customer.id, requestKey } } }) : null;
     if (prior) return this.getOwn(customer.id, prior.id);
+    dto.items.forEach(assertVisitAddress);
     const afterCommit: (() => Promise<void>)[] = [];
     const id = await this.prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT id FROM users WHERE id = ${customer.id} FOR UPDATE`;
@@ -295,7 +296,7 @@ export class OrdersService {
       if (amount.gt(totalOpen)) throw new AppException(ErrorCode.ORDER_DISCOUNT_EXCEEDS_OUTSTANDING, HttpStatus.BAD_REQUEST, { outstanding: moneyToApi(totalOpen) });
       const shares = spreadDiscount(open, amount);
       for (const share of shares) {
-        const b = await tx.booking.findUniqueOrThrow({ where: { id: share.id }, select: { totalPayable: true, discountAmount: true, discountSource: true, deliveryFee: true, vatRate: true, pricingBreakdown: true } });
+        const b = await tx.booking.findUniqueOrThrow({ where: { id: share.id }, select: { totalPayable: true, discountAmount: true, discountSource: true, deliveryFee: true, vatRate: true, pricingBreakdown: true, paidAmount: true } });
         const totalPayable = b.totalPayable.sub(share.amount);
         const vatAmount = totalPayable.sub(b.deliveryFee).mul(b.vatRate).div(b.vatRate.add(1)).toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP);
         const breakdown = (b.pricingBreakdown ?? {}) as Record<string, unknown>;
@@ -303,10 +304,13 @@ export class OrdersService {
         await tx.booking.update({
           where: { id: share.id },
           data: {
-            totalPayable, vatAmount, discountAmount: b.discountAmount.add(share.amount), discountSource: b.discountSource ?? 'MANUAL',
+            totalPayable, paymentStatus: bookingPaymentStatus(totalPayable, b.paidAmount), vatAmount, discountAmount: b.discountAmount.add(share.amount), discountSource: b.discountSource ?? 'MANUAL',
             pricingBreakdown: { ...breakdown, manualDiscounts: [...manual, { amount: moneyToApi(share.amount), reason, byUserId: actor.id }] } as Prisma.InputJsonValue,
           },
         });
+        // The discount may settle what was left of a completed visit.
+        await creditLoyaltyIfEarned(tx, this.audit, share.id, actor.id);
+        await earnCommissionIfEligible(tx, this.audit, share.id, actor.id);
       }
       await this.audit.record(tx, {
         actorUserId: actor.id, action: 'ORDER_DISCOUNT_ADDED', entityType: 'ORDER', entityId: id,
@@ -467,7 +471,7 @@ export function orderStatusOf(bookings: { status: string; totalPayable: Prisma.D
     .filter((b) => PAYABLE_BOOKING_STATUSES.includes(b.status as (typeof PAYABLE_BOOKING_STATUSES)[number]))
     .reduce((s, b) => s.add(Prisma.Decimal.max(b.totalPayable.sub(b.paidAmount), 0)), ZERO);
   const allCancelled = bookings.length > 0 && bookings.every((b) => b.status === 'CANCELLED' || b.status === 'NO_SHOW');
-  const status: 'UNPAID' | 'PARTIALLY_PAID' | 'PAID' | 'CANCELLED' = allCancelled ? 'CANCELLED' : outstanding.lte(0) && total.gt(0) ? 'PAID' : paid.gt(0) ? 'PARTIALLY_PAID' : 'UNPAID';
+  const status: 'UNPAID' | 'PARTIALLY_PAID' | 'PAID' | 'CANCELLED' = allCancelled ? 'CANCELLED' : bookings.length > 0 && outstanding.lte(0) ? 'PAID' : paid.gt(0) ? 'PARTIALLY_PAID' : 'UNPAID';
   return { total, paid, outstanding, status };
 }
 
