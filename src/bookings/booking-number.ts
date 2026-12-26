@@ -2,11 +2,14 @@ import type { PrismaService } from '../prisma/prisma.service.js';
 
 type Db = Pick<PrismaService, 'booking' | 'order'>;
 
+/** Shown order number = stored sequence + this, on every screen, message and payment page. */
+export const ORDER_NUMBER_OFFSET = 1000;
+
 /** Order number per order id: the one number shown for a visit to customers, staff and the dashboard. */
 export async function orderNumbers(db: Pick<Db, 'order'>, orderIds: (string | null | undefined)[]): Promise<Map<string, number>> {
   const ids = [...new Set(orderIds.filter((id): id is string => !!id))];
   if (ids.length === 0) return new Map();
-  return new Map((await db.order.findMany({ where: { id: { in: ids } }, select: { id: true, number: true } })).map((o) => [o.id, o.number]));
+  return new Map((await db.order.findMany({ where: { id: { in: ids } }, select: { id: true, number: true } })).map((o) => [o.id, o.number + ORDER_NUMBER_OFFSET]));
 }
 
 /** The same number per booking id (bookings made before orders have none and are absent). */

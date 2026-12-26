@@ -1,6 +1,7 @@
 import { HttpStatus, Injectable } from '@nestjs/common';
 import type { AuthUser } from '../auth/auth.decorators.js';
 import { AuditService } from '../audit/audit.service.js';
+import { ORDER_NUMBER_OFFSET } from '../bookings/booking-number.js';
 import { assertVisitAddress, BookingsService } from '../bookings/bookings.service.js';
 import { AppException } from '../common/app.exception.js';
 import { ErrorCode } from '../common/error-codes.js';
@@ -20,8 +21,6 @@ import type { AdminCreateBookingDto } from '../bookings/dto/booking.dto.js';
 import type { AddOrderItemDto, AdminCheckoutOrderDto, CheckoutOrderDto, CreditNoteInputDto, OrderDiscountDto, OrderDto, OrderPointsDto, OrderQueryDto, PayOrderDto } from './orders.dto.js';
 
 type Tx = Prisma.TransactionClient;
-/** Shown numbers start at #1001 (the stored sequence starts at 1). */
-export const ORDER_NUMBER_OFFSET = 1000;
 /** Several bookings in one transaction take longer than Prisma's 5 s default. */
 const TX_OPTIONS = { timeout: 30_000, maxWait: 10_000 };
 const ZERO = new Prisma.Decimal(0);

@@ -14,6 +14,7 @@ import { Prisma, type Booking, type GiftCardOrder, type PaymentLink } from '../g
 import { CustomerNotifier, type CustomerEvent } from '../notifications/customer-notifier.service.js';
 import { bookingPaymentStatus, outstandingAmount, PAYABLE_BOOKING_STATUSES, sumAmounts } from '../payments/payment-rules.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { ORDER_NUMBER_OFFSET } from '../bookings/booking-number.js';
 import { assertInScope, type BranchScope } from '../rbac/access.js';
 import { fromDbDate } from '../staff/staff-rules.js';
 import { GatewayError, GatewayRejectedError, PAYMENT_GATEWAY, TABBY_GATEWAY, type CreateChargeInput, type GatewayCharge, type PaymentGateway } from './payment-gateway.js';
@@ -203,7 +204,7 @@ export class PaymentLinksService {
   private async orderTitle(orderId: string): Promise<string> {
     const o = await this.prisma.order.findUniqueOrThrow({ where: { id: orderId }, select: { number: true, bookings: { select: { serviceNameAr: true, status: true }, orderBy: { startsAt: 'asc' } } } });
     const names = o.bookings.filter((b) => PAYABLE_BOOKING_STATUSES.includes(b.status)).map((b) => b.serviceNameAr);
-    return `طلب #${o.number + 1000}: ${names.join(' + ')}`;
+    return `طلب #${o.number + ORDER_NUMBER_OFFSET}: ${names.join(' + ')}`;
   }
 
   /** The customer pays her own order from the site: everything it still owes, through a payment link (reused while it fits). */

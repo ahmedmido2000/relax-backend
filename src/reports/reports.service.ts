@@ -13,6 +13,8 @@ export const REPORT_MAX_DAYS = 366;
 const sar = (d: Prisma.Decimal | null | undefined) => (d ? moneyToApi(d) : 0);
 const add = (a: Prisma.Decimal, b: Prisma.Decimal) => a.add(b);
 const ZERO = () => new Prisma.Decimal(0);
+/** Collected and kept: what was paid minus what went back to the customer on cancellation (same as the dashboard home). */
+const kept = (r: { paidAmount: Prisma.Decimal; refundedAmount: Prisma.Decimal | null }) => r.paidAmount.minus(r.refundedAmount ?? ZERO());
 
 export interface ReportSummaryDto {
   from: string;
@@ -65,7 +67,7 @@ export class ReportsService {
       where,
       select: {
         id: true, customerId: true, staffId: true, branchId: true, packageId: true, status: true, source: true, date: true,
-        serviceNameAr: true, addressSnapshot: true, totalPayable: true, paidAmount: true, discountAmount: true, deliveryFee: true, vatAmount: true, startTime: true,
+        serviceNameAr: true, addressSnapshot: true, totalPayable: true, paidAmount: true, refundedAmount: true, discountAmount: true, deliveryFee: true, vatAmount: true, startTime: true,
         customer: { select: { name: true, phone: true } },
       },
     });
@@ -77,7 +79,7 @@ export class ReportsService {
     const byStatus = count(rows, 'status');
     const total = rows.length;
     const billed = sum(live, (r) => r.totalPayable);
-    const paid = sum(rows, (r) => r.paidAmount);
+    const paid = sum(rows, (r) => kept(r));
     const outstanding = live
       .filter((r) => r.status !== 'NO_SHOW')
       .reduce((s, r) => add(s, Prisma.Decimal.max(r.totalPayable.sub(r.paidAmount), 0)), ZERO());
@@ -150,7 +152,7 @@ export class ReportsService {
     for (const r of rows) {
       const cancelled = r.status === 'CANCELLED';
       const sd = staffDetailMap.get(r.staffId) ?? { bookings: 0, completed: 0, cancelled: 0, noShow: 0, billed: ZERO(), paid: ZERO() };
-      sd.bookings += 1; sd.paid = sd.paid.add(r.paidAmount);
+      sd.bookings += 1; sd.paid = sd.paid.add(kept(r));
       if (cancelled) sd.cancelled += 1; else sd.billed = sd.billed.add(r.totalPayable);
       if (r.status === 'COMPLETED') sd.completed += 1;
       if (r.status === 'NO_SHOW') sd.noShow += 1;
@@ -163,7 +165,7 @@ export class ReportsService {
       if (cancelled) continue;
       const d = fromDbDate(r.date);
       const c = customerMap.get(r.customerId) ?? { name: r.customer?.name ?? '', phone: r.customer?.phone ?? null, bookings: 0, billed: ZERO(), paid: ZERO(), lastDate: d };
-      c.bookings += 1; c.billed = c.billed.add(r.totalPayable); c.paid = c.paid.add(r.paidAmount); if (d > c.lastDate) c.lastDate = d;
+      c.bookings += 1; c.billed = c.billed.add(r.totalPayable); c.paid = c.paid.add(kept(r)); if (d > c.lastDate) c.lastDate = d;
       customerMap.set(r.customerId, c);
       const h = Number(r.startTime.slice(0, 2));
       hourMap.set(h, (hourMap.get(h) ?? 0) + 1);

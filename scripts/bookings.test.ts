@@ -847,7 +847,7 @@ const AFTER_START = new Date('2037-12-01T08:00:00Z');
 
 await check('one booking number: the order number is the same for the customer, the dashboard and the specialist; null without an order', async () => {
   const { db, service, a, b } = await staffWorld();
-  db.tables.order!.push({ id: 'ord-1', number: 1042 });
+  db.tables.order!.push({ id: 'ord-1', number: 42 });
   db.tables.booking!.find((x) => x.id === a.id)!.orderId = 'ord-1';
   assert.equal((await service.getOwn(alice.id, a.id)).orderNumber, 1042);
   assert.equal((await service.get(a.id)).orderNumber, 1042);

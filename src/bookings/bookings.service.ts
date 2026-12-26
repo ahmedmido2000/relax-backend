@@ -8,7 +8,7 @@ import { AdminNotifier } from '../notifications/admin-notifier.service.js';
 import { CustomerNotifier, type CustomerEvent, type CustomerEventKind } from '../notifications/customer-notifier.service.js';
 import { NotificationsService } from '../notifications/notifications.service.js';
 import { AuditService } from '../audit/audit.service.js';
-import { orderNumbers } from './booking-number.js';
+import { ORDER_NUMBER_OFFSET, orderNumbers } from './booking-number.js';
 import type { AuthUser } from '../auth/auth.decorators.js';
 import { clockTime, toInstant } from '../availability/availability-engine.js';
 import { AvailabilityService } from '../availability/availability.service.js';
@@ -608,7 +608,7 @@ export class BookingsService {
         ...(term
           ? { OR: [
               { customer: { OR: [{ name: { contains: term, mode: 'insensitive' } }, { email: { contains: term, mode: 'insensitive' } }, { phone: { contains: phoneSearchTerm(term) ?? term } }] } },
-              ...(/^#?\d{1,9}$/.test(term) ? [{ order: { number: Number(term.replace('#', '')) } }] : []),
+              ...(/^#?\d{1,9}$/.test(term) ? [{ order: { number: Number(term.replace('#', '')) - ORDER_NUMBER_OFFSET } }] : []),
             ] }
           : {}),
     };
