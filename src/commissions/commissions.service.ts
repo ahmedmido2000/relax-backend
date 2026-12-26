@@ -9,6 +9,7 @@ import { Prisma, type Commission } from '../generated/prisma/client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { assertInScope, branchScope, type BranchScope } from '../rbac/access.js';
 import { fromDbDate } from '../staff/staff-rules.js';
+import { bookingNumbers, bookingReference } from '../bookings/booking-number.js';
 import type {
   AdminCommissionDto,
   AdminCommissionPageDto,
@@ -32,7 +33,6 @@ export function earnedAtRange(q: CommissionRangeQueryDto): Prisma.DateTimeFilter
 export const scopedStaffWhere = (scope: BranchScope | undefined): { staff?: { branchId: { in: string[] } } } =>
   scope === undefined || scope === 'ALL' ? {} : { staff: { branchId: { in: [...scope] } } };
 
-const bookingRef = (id: string) => id.slice(-6).toUpperCase();
 
 /**
  * W2-F3 commissions. Rows are created by earnCommissionIfEligible (inside the booking/payment transactions); this
@@ -126,7 +126,7 @@ export class CommissionsService {
       const b = bookings.get(r.bookingId);
       return {
         id: r.id,
-        bookingRef: bookingRef(r.bookingId),
+        bookingRef: b?.ref ?? bookingReference(r.bookingId, new Map()),
         serviceNameAr: b?.serviceNameAr ?? null,
         bookingDate: b?.date ?? null,
         basis: moneyToApi(r.basis),
@@ -139,11 +139,12 @@ export class CommissionsService {
     });
   }
 
-  private async bookingInfo(rows: Commission[]): Promise<Map<string, { serviceNameAr: string; date: string }>> {
+  private async bookingInfo(rows: Commission[]): Promise<Map<string, { ref: string; serviceNameAr: string; date: string }>> {
     const ids = [...new Set(rows.map((r) => r.bookingId))];
     if (ids.length === 0) return new Map();
     const bookings = await this.prisma.booking.findMany({ where: { id: { in: ids } }, select: { id: true, serviceNameAr: true, date: true } });
-    return new Map(bookings.map((b) => [b.id, { serviceNameAr: b.serviceNameAr, date: fromDbDate(b.date) }]));
+    const numbers = await bookingNumbers(this.prisma, ids);
+    return new Map(bookings.map((b) => [b.id, { ref: bookingReference(b.id, numbers), serviceNameAr: b.serviceNameAr, date: fromDbDate(b.date) }]));
   }
 
   private async staffNames(ids: string[]): Promise<Map<string, string>> {
@@ -154,11 +155,11 @@ export class CommissionsService {
   }
 }
 
-function toAdminDto(r: Commission, b: { serviceNameAr: string; date: string } | undefined, staffName: string | null): AdminCommissionDto {
+function toAdminDto(r: Commission, b: { ref: string; serviceNameAr: string; date: string } | undefined, staffName: string | null): AdminCommissionDto {
   return {
     id: r.id,
     bookingId: r.bookingId,
-    bookingRef: bookingRef(r.bookingId),
+    bookingRef: b?.ref ?? bookingReference(r.bookingId, new Map()),
     serviceNameAr: b?.serviceNameAr ?? null,
     bookingDate: b?.date ?? null,
     staffId: r.staffId,

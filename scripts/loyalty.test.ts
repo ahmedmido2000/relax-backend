@@ -247,7 +247,7 @@ await check('reads: balance = ledger sum, newest 20 entries; admin read 404 for 
   assert.equal(s.balance, 220);
   assert.equal(s.entries.length, 20);
   assert.equal(s.entries[0]!.id, 'loy-21', 'newest first');
-  assert.deepEqual(Object.keys(s.entries[0]!).sort(), ['amountSar', 'bookingId', 'createdAt', 'eligibleAmount', 'id', 'paymentId', 'points', 'type']);
+  assert.deepEqual(Object.keys(s.entries[0]!).sort(), ['amountSar', 'bookingId', 'createdAt', 'eligibleAmount', 'id', 'orderNumber', 'paymentId', 'points', 'type']);
   assert.deepEqual(await w.loyalty.summary('nobody'), { balance: 0, entries: [] });
   assert.equal((await w.loyalty.customerSummary('cust-alice')).balance, 220);
   for (const id of ['adm', 'missing']) {

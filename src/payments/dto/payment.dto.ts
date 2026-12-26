@@ -76,6 +76,7 @@ export class PaymentDto {
 }
 
 export class AdminPaymentDto extends PaymentDto {
+  @ApiProperty({ type: Number, nullable: true, description: 'Number of the booking' }) orderNumber!: number | null;
   @ApiProperty() customerId!: string;
   @ApiProperty({ type: String, nullable: true }) reviewedByUserId!: string | null;
   @ApiProperty({ description: 'Booking total (SAR)' }) bookingTotal!: number;

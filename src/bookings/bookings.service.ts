@@ -8,6 +8,7 @@ import { AdminNotifier } from '../notifications/admin-notifier.service.js';
 import { CustomerNotifier, type CustomerEvent, type CustomerEventKind } from '../notifications/customer-notifier.service.js';
 import { NotificationsService } from '../notifications/notifications.service.js';
 import { AuditService } from '../audit/audit.service.js';
+import { orderNumbers } from './booking-number.js';
 import type { AuthUser } from '../auth/auth.decorators.js';
 import { clockTime, toInstant } from '../availability/availability-engine.js';
 import { AvailabilityService } from '../availability/availability.service.js';
@@ -67,7 +68,7 @@ export const MAX_ACTIVE_BOOKINGS_PER_CUSTOMER = 3;
 
 /** Rejection reason recorded on pending payment requests when their booking is cancelled. */
 export { BOOKING_CANCELLED_PAYMENT_REASON };
-type BookingRow = Booking & { addons: BookingAddon[]; refunds: BookingRefundDto[]; /** Confirmed online payments, only while it can still be cancelled. */ onlinePaid: Prisma.Decimal[]; onlineTo: 'CARD' | 'TABBY'; sessionPaid: Prisma.Decimal };
+type BookingRow = Booking & { /** Number of its order; null for bookings made before orders. */ orderNumber: number | null; addons: BookingAddon[]; refunds: BookingRefundDto[]; /** Confirmed online payments, only while it can still be cancelled. */ onlinePaid: Prisma.Decimal[]; onlineTo: 'CARD' | 'TABBY'; sessionPaid: Prisma.Decimal };
 
 /** Address typed for one visit, kept on the booking only. */
 type VisitAddressSnapshot = Omit<AddressDto, 'id' | 'isDefault' | 'createdAt'>;
@@ -563,7 +564,23 @@ export class BookingsService {
 
   /** W2-F4: `scope` = the caller's branch scope (undefined / 'ALL' = every branch). */
   async list(query: AdminBookingQueryDto, scope?: BranchScope): Promise<AdminBookingDto[]> {
+    if (query.sort === 'number_asc' || query.sort === 'number_desc') return this.listByNumber(query, query.sort === 'number_asc' ? 'asc' : 'desc', scope);
     const rows = await this.prisma.booking.findMany({ where: this.adminWhere(query, scope), orderBy: query.sort === 'newest' ? [{ createdAt: 'desc' }, { id: 'desc' }] : [{ startsAt: 'asc' }, { id: 'asc' }], ...pageArgs(query) });
+    return this.toAdminDtos(rows);
+  }
+
+  /** By booking number; bookings without one (made before orders) always come last, newest first. */
+  private async listByNumber(query: AdminBookingQueryDto, dir: 'asc' | 'desc', scope?: BranchScope): Promise<AdminBookingDto[]> {
+    const where = this.adminWhere(query, scope);
+    const { skip, take } = pageArgs(query);
+    const numbered: Prisma.BookingWhereInput = { AND: [where, { orderId: { not: null } }] };
+    const rows = await this.prisma.booking.findMany({ where: numbered, orderBy: [{ order: { number: dir } }, { startsAt: 'asc' }, { id: 'asc' }], skip, take });
+    if (rows.length < take) {
+      const total = await this.prisma.booking.count({ where: numbered });
+      rows.push(...(await this.prisma.booking.findMany({
+        where: { AND: [where, { orderId: null }] }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], skip: Math.max(0, skip - total), take: take - rows.length,
+      })));
+    }
     return this.toAdminDtos(rows);
   }
 
@@ -589,7 +606,10 @@ export class BookingsService {
         ...(query.stageId === 'none' ? { stageId: null } : query.stageId ? { stageId: query.stageId } : {}),
         ...(query.kind === 'PACKAGE' ? { packageId: { not: null } } : query.kind === 'SERVICE' ? { packageId: null } : {}),
         ...(term
-          ? { customer: { OR: [{ name: { contains: term, mode: 'insensitive' } }, { email: { contains: term, mode: 'insensitive' } }, { phone: { contains: phoneSearchTerm(term) ?? term } }] } }
+          ? { OR: [
+              { customer: { OR: [{ name: { contains: term, mode: 'insensitive' } }, { email: { contains: term, mode: 'insensitive' } }, { phone: { contains: phoneSearchTerm(term) ?? term } }] } },
+              ...(/^#?\d{1,9}$/.test(term) ? [{ order: { number: Number(term.replace('#', '')) } }] : []),
+            ] }
           : {}),
     };
   }
@@ -927,6 +947,7 @@ export class BookingsService {
       const c = customers.find((u) => u.id === b.customerId);
       return {
         id: b.id,
+        orderNumber: b.orderNumber,
         status: b.status,
         date: fromDbDate(b.date),
         startTime: b.startTime,
@@ -988,6 +1009,7 @@ export class BookingsService {
     const addons = rows.length
       ? await db.bookingAddon.findMany({ where: { bookingId: { in: rows.map((r) => r.id) } } })
       : [];
+    const numbers = await orderNumbers(db, rows.map((r) => r.orderId));
     const cancelled = rows.filter((r) => r.status === 'CANCELLED').map((r) => r.id);
     const [wallet, online] = cancelled.length
       ? await Promise.all([
@@ -1004,6 +1026,7 @@ export class BookingsService {
       const byGateway = own.filter((p) => p.method === 'ONLINE' && p.reference);
       return {
         ...r,
+        orderNumber: (r.orderId ? numbers.get(r.orderId) : null) ?? null,
         addons: addons.filter((a) => a.bookingId === r.id),
         refunds: [
           ...online.filter((o) => o.bookingId === r.id).map((o): BookingRefundDto => ({
@@ -1096,6 +1119,7 @@ function toCustomerDto(b: BookingRow): CustomerBookingDto {
   return {
     id: b.id,
     orderId: b.orderId ?? null,
+    orderNumber: b.orderNumber,
     completionCode: b.completionCode ?? null,
     packageId: b.packageId ?? null,
     status: b.status,

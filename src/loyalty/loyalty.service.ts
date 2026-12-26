@@ -6,6 +6,7 @@ import { ErrorCode } from '../common/error-codes.js';
 import { moneyToApi } from '../common/money.js';
 import { Prisma } from '../generated/prisma/client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { bookingNumbers } from '../bookings/booking-number.js';
 import { DEFAULT_POINTS_PER_SAR, LOYALTY_SETTINGS_ID } from './loyalty-earning.js';
 
 export const LOYALTY_RECENT_ENTRIES = 20;
@@ -17,6 +18,8 @@ export interface LoyaltyEntryDto {
   points: number;
   /** EARNED: the booking that earned the points. */
   bookingId: string | null;
+  /** Number of that booking (null for bookings made before orders). */
+  orderNumber: number | null;
   /** EARNED: basis used (services + add-ons after discount and points-paid share, excl. VAT and delivery fee, SAR). */
   eligibleAmount: number | null;
   /** REDEEMED: the payment the points paid for, and its SAR value. */
@@ -75,6 +78,7 @@ export class LoyaltyService {
         take: LOYALTY_RECENT_ENTRIES,
       }),
     ]);
+    const numbers = await bookingNumbers(this.prisma, rows.map((r) => r.bookingId));
     return {
       balance: sum._sum.points ?? 0,
       entries: rows.map((r) => ({
@@ -82,6 +86,7 @@ export class LoyaltyService {
         type: r.type,
         points: r.points,
         bookingId: r.bookingId ?? null,
+        orderNumber: (r.bookingId ? numbers.get(r.bookingId) : null) ?? null,
         eligibleAmount: r.eligibleAmount == null ? null : moneyToApi(r.eligibleAmount),
         paymentId: r.paymentId ?? null,
         amountSar: r.amountSar == null ? null : moneyToApi(r.amountSar),

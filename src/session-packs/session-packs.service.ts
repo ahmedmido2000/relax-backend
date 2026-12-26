@@ -9,6 +9,7 @@ import { Prisma, type SessionPack, type SessionPlan } from '../generated/prisma/
 import { creditLoyaltyIfEarned } from '../loyalty/loyalty-earning.js';
 import { bookingPaymentStatus } from '../payments/payment-rules.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { bookingNumbers, bookingReference } from '../bookings/booking-number.js';
 import { assertInScope, branchScope, type BranchScope } from '../rbac/access.js';
 
 export interface SessionPlanDto { id: string; nameAr: string; serviceId: string; serviceNameAr: string | null; sessions: number; price: number; validityDays: number; active: boolean; perSession: number }
@@ -86,23 +87,24 @@ export class SessionPacksService {
       where: { customerId: q.customerId, ...(await this.packInScopeWhere(actor, 'payments:read')) }, orderBy: { createdAt: 'desc' }, take: 300,
       include: { customer: { select: { name: true } }, uses: { orderBy: { createdAt: 'asc' } } },
     });
-    return rows.map((r) => this.packDto(r, r.customer.name, r.uses, now));
+    const numbers = await bookingNumbers(this.prisma, rows.flatMap((r) => r.uses.map((u) => u.bookingId)));
+    return rows.map((r) => this.packDto(r, r.customer.name, r.uses, now, numbers));
   }
 
-  private packDto(r: SessionPack, customerName: string | null, uses: { bookingId: string; createdAt: Date; reversedAt: Date | null }[], now: Date): SessionPackDto {
+  private packDto(r: SessionPack, customerName: string | null, uses: { bookingId: string; createdAt: Date; reversedAt: Date | null }[], now: Date, numbers: Map<string, number>): SessionPackDto {
     return {
       id: r.id, customerId: r.customerId, customerName, planId: r.planId, serviceId: r.serviceId, nameAr: r.nameAr,
       sessionsTotal: r.sessionsTotal, sessionsUsed: r.sessionsUsed, remaining: r.sessionsTotal - r.sessionsUsed, price: moneyToApi(r.price),
       paidMethod: r.paidMethod, reference: r.reference, expiresAt: r.expiresAt.toISOString(), expired: r.expiresAt <= now,
       cancelledAt: r.cancelledAt?.toISOString() ?? null, createdAt: r.createdAt.toISOString(),
-      uses: uses.map((u) => ({ bookingId: u.bookingId, bookingRef: u.bookingId.slice(-6).toUpperCase(), at: u.createdAt.toISOString(), reversed: u.reversedAt !== null })),
+      uses: uses.map((u) => ({ bookingId: u.bookingId, bookingRef: bookingReference(u.bookingId, numbers), at: u.createdAt.toISOString(), reversed: u.reversedAt !== null })),
     };
   }
 
   private async one(id: string, now = new Date()): Promise<SessionPackDto> {
     const r = await this.prisma.sessionPack.findUnique({ where: { id }, include: { customer: { select: { name: true } }, uses: { orderBy: { createdAt: 'asc' } } } });
     if (!r) throw err(ErrorCode.SESSION_PACK_NOT_FOUND, HttpStatus.NOT_FOUND);
-    return this.packDto(r, r.customer.name, r.uses, now);
+    return this.packDto(r, r.customer.name, r.uses, now, await bookingNumbers(this.prisma, r.uses.map((u) => u.bookingId)));
   }
 
   /** Sells a plan to a customer; the payment for the pack itself is taken outside (cash, card terminal, transfer). */

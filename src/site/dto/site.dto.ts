@@ -37,6 +37,7 @@ export class ContactMessageDto {
   @ApiProperty({ enum: ContactMessageStatus }) status!: ContactMessageStatus;
   @ApiProperty({ type: String, nullable: true }) adminNote!: string | null;
   @ApiProperty({ type: String, nullable: true, description: 'Set when sent by a signed-in customer' }) customerId!: string | null;
+  @ApiProperty({ type: Number, nullable: true, description: 'Number of the booking it is about' }) orderNumber!: number | null;
   @ApiProperty({ enum: ContactMessageKind }) kind!: ContactMessageKind;
   @ApiProperty({ type: String, nullable: true }) bookingId!: string | null;
   @ApiProperty() createdAt!: string;

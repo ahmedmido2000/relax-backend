@@ -4,6 +4,7 @@ import type { AuthUser } from '../auth/auth.decorators.js';
 import { AppException } from '../common/app.exception.js';
 import { ErrorCode } from '../common/error-codes.js';
 import { Prisma, type Review } from '../generated/prisma/client.js';
+import { bookingNumbers } from '../bookings/booking-number.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import type {
   AdminReviewDto,
@@ -112,8 +113,8 @@ export class ReviewsService {
       orderBy: { createdAt: 'desc' },
       take: 200,
     });
-    const [names, services] = await Promise.all([this.userNames(rows), this.serviceNames(rows)]);
-    return rows.map((r) => toAdminDto(r, names.get(r.customerId) ?? null, services.get(r.serviceId) ?? null, now));
+    const [names, services, numbers] = await Promise.all([this.userNames(rows), this.serviceNames(rows), bookingNumbers(this.prisma, rows.map((r) => r.bookingId))]);
+    return rows.map((r) => toAdminDto(r, names.get(r.customerId) ?? null, services.get(r.serviceId) ?? null, now, numbers));
   }
 
   async moderate(actor: AuthUser, id: string, status: ReviewModerationTarget, now: Date = new Date()): Promise<AdminReviewDto> {
@@ -150,8 +151,8 @@ export class ReviewsService {
       });
     });
     const r = await this.prisma.review.findUniqueOrThrow({ where: { id } });
-    const [names, services] = await Promise.all([this.userNames([r]), this.serviceNames([r])]);
-    return toAdminDto(r, names.get(r.customerId) ?? null, services.get(r.serviceId) ?? null, now);
+    const [names, services, numbers] = await Promise.all([this.userNames([r]), this.serviceNames([r]), bookingNumbers(this.prisma, [r.bookingId])]);
+    return toAdminDto(r, names.get(r.customerId) ?? null, services.get(r.serviceId) ?? null, now, numbers);
   }
 
   // ───────────── Public ─────────────
@@ -273,9 +274,10 @@ function toReviewDto(r: Review, now: Date): ReviewDto {
   };
 }
 
-function toAdminDto(r: Review, customerName: string | null, serviceNameAr: string | null, now: Date): AdminReviewDto {
+function toAdminDto(r: Review, customerName: string | null, serviceNameAr: string | null, now: Date, numbers: Map<string, number>): AdminReviewDto {
   return {
     ...toReviewDto(r, now),
+    orderNumber: numbers.get(r.bookingId) ?? null,
     customerId: r.customerId,
     customerName,
     serviceNameAr,

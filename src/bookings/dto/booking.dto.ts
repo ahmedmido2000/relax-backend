@@ -103,6 +103,7 @@ export class DeclineStaffBookingDto {
 /** Staff view of an assigned booking: what is needed for the visit. No prices, payments or customer/staff ids. */
 export class StaffBookingDto {
   @ApiProperty() id!: string;
+  @ApiProperty({ type: Number, nullable: true, description: 'Booking number (no order money is included)' }) orderNumber!: number | null;
   @ApiProperty({ enum: BookingStatus }) status!: BookingStatus;
   @ApiProperty() date!: string;
   @ApiProperty() startTime!: string;
@@ -134,10 +135,10 @@ export class AdminBookingQueryDto extends PageQueryDto {
   @ApiPropertyOptional({ enum: ['SERVICE', 'PACKAGE'] }) @IsOptional() @IsIn(['SERVICE', 'PACKAGE']) kind?: 'SERVICE' | 'PACKAGE';
   /** Dashboard: a stage id, or "none" for bookings with no stage. */
   @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(100) stageId?: string;
-  /** Customer name, phone or email (partial). */
+  /** Customer name, phone or email (partial), or the booking number. */
   @ApiPropertyOptional() @IsOptional() @Trim() @IsString() @MaxLength(100) q?: string;
-  /** session (default): by session time, earliest first. newest: most recently created first. */
-  @ApiPropertyOptional({ enum: ['session', 'newest'] }) @IsOptional() @IsIn(['session', 'newest']) sort?: 'session' | 'newest';
+  /** session (default): by session time, earliest first. newest: most recently created first. number_*: by booking number. */
+  @ApiPropertyOptional({ enum: ['session', 'newest', 'number_asc', 'number_desc'] }) @IsOptional() @IsIn(['session', 'newest', 'number_asc', 'number_desc']) sort?: 'session' | 'newest' | 'number_asc' | 'number_desc';
 }
 
 /** Dashboard: a customer entered by an admin (phone booking etc.). Matched by phone to an existing customer first. */
@@ -216,6 +217,7 @@ export class CustomerBookingDto {
   @ApiProperty() id!: string;
   /** Stage 8: the order this visit belongs to (null for bookings made before orders). */
   @ApiProperty({ type: String, nullable: true }) orderId!: string | null;
+  @ApiProperty({ type: Number, nullable: true, description: 'Booking number shown everywhere (the order number); null for bookings made before orders' }) orderNumber!: number | null;
   /** 4-digit code she gives the specialist at the end of the visit (null on older bookings). Never sent to staff. */
   @ApiProperty({ type: String, nullable: true }) completionCode!: string | null;
   /** Slice 2: set for a package booking (serviceNameAr / servicePrice then hold the package). */

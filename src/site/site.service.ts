@@ -11,6 +11,7 @@ import { GiftCardsService } from '../gift-cards/gift-cards.service.js';
 import { GiftNotifier, type GiftNoticeResult } from '../notifications/gift-notifier.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { contentShapeErrors, liveBanners } from './content-shape.js';
+import { bookingNumbers } from '../bookings/booking-number.js';
 import {
   CONTENT_KEYS,
   type ContactMessageDto,
@@ -82,7 +83,8 @@ export class SiteService {
     const rows = await this.prisma.contactMessage.findMany({
       where: { status: query.status, kind: query.kind }, orderBy: { createdAt: 'desc' }, take: 500, include: WITH_THREAD,
     });
-    return rows.map(toContactDto);
+    const numbers = await bookingNumbers(this.prisma, rows.map((r) => r.bookingId));
+    return rows.map((r) => toContactDto(r, numbers));
   }
 
   async listMyContactMessages(customerId: string): Promise<MyContactMessageDto[]> {
@@ -120,7 +122,7 @@ export class SiteService {
       });
       return updated;
     });
-    return toContactDto(row);
+    return toContactDto(row, await bookingNumbers(this.prisma, [row.bookingId]));
   }
 
   /**
@@ -159,7 +161,7 @@ export class SiteService {
         this.logger.warn(`contact reply email failed: ${(err as Error).message}`);
       }
     }
-    return toContactDto(row);
+    return toContactDto(row, await bookingNumbers(this.prisma, [row.bookingId]));
   }
 
   // ---------- Gift card orders ----------
@@ -294,7 +296,8 @@ const toThreadEntry = (e: ContactMessageReply): ContactThreadEntryDto => ({
   id: e.id, authorRole: e.authorRole === 'CUSTOMER' ? 'CUSTOMER' : 'ADMIN', body: e.body, createdAt: e.createdAt.toISOString(),
 });
 
-const toContactDto = (r: ContactMessage & { replies: ContactMessageReply[] }): ContactMessageDto => ({
+const toContactDto = (r: ContactMessage & { replies: ContactMessageReply[] }, numbers: Map<string, number>): ContactMessageDto => ({
+  orderNumber: (r.bookingId ? numbers.get(r.bookingId) : null) ?? null,
   id: r.id, name: r.name, phone: r.phone, email: r.email, subject: r.subject, message: r.message,
   status: r.status, adminNote: r.adminNote, customerId: r.customerId, kind: r.kind, bookingId: r.bookingId, createdAt: r.createdAt.toISOString(),
   reply: r.reply, repliedAt: r.repliedAt?.toISOString() ?? null, thread: r.replies.map(toThreadEntry),

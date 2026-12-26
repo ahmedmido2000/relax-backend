@@ -21,7 +21,7 @@ export class AdminCommissionQueryDto extends CommissionRangeQueryDto {
 export class AdminCommissionDto {
   @ApiProperty() id!: string;
   @ApiProperty() bookingId!: string;
-  @ApiProperty({ description: 'Short booking reference (last 6 characters)' }) bookingRef!: string;
+  @ApiProperty({ description: 'Booking number; last 6 characters of the id for bookings made before orders' }) bookingRef!: string;
   @ApiProperty({ type: String, nullable: true }) serviceNameAr!: string | null;
   @ApiProperty({ type: String, nullable: true, description: 'Booking date (YYYY-MM-DD, Riyadh)' }) bookingDate!: string | null;
   @ApiProperty() staffId!: string;

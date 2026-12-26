@@ -7,6 +7,7 @@ import { Prisma } from '../generated/prisma/client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import type { BranchScope } from '../rbac/access.js';
 import { fromDbDate } from '../staff/staff-rules.js';
+import { bookingNumbers, bookingReference } from '../bookings/booking-number.js';
 
 export interface RefundRowDto {
   /** Credit note number: CN- and the last 8 of the refund id (stable). */
@@ -72,6 +73,7 @@ export class RefundsService {
     const sum = (list: { amount: Prisma.Decimal }[]) => moneyToApi(list.reduce((s, r) => s.add(r.amount), new Prisma.Decimal(0)));
     // The fee belongs to the booking: shown and counted once, on its newest row.
     const seen = new Set<string>();
+    const numbers = await bookingNumbers(this.prisma, rows.map((r) => r.booking?.id));
     let fees = new Prisma.Decimal(0);
     const items = rows.map((r) => {
       const b = r.booking;
@@ -88,7 +90,7 @@ export class RefundsService {
         customerName: customers.get(r.customerId)?.name ?? null,
         customerPhone: customers.get(r.customerId)?.phone ?? null,
         bookingId: b?.id ?? null,
-        bookingRef: b ? b.id.slice(-6).toUpperCase() : null,
+        bookingRef: b ? bookingReference(b.id, numbers) : null,
         serviceNameAr: b?.serviceNameAr ?? null,
         bookingDate: b ? fromDbDate(b.date) : null,
         paidAmount: b ? moneyToApi(b.paidAmount) : null,

@@ -51,13 +51,15 @@ class P4Fake extends FakePrisma {
   bookingAddon: Model;
   branchHours: Model;
   payment: Model; // cancellation rejects pending payments (Batch 3a)
+  order: Model; // the booking number shown to everyone
   servicePackage: Model; // slice 2: package bookings
   locks: string[] = [];
   private queue: Promise<unknown> = Promise.resolve();
   constructor() {
     super();
     const model = (t: string, p: string) => (this as unknown as { model: (t: string, p: string) => Model }).model(t, p);
-    Object.assign(this.tables, { booking: [], bookingAddon: [], branchHours: [], payment: [], servicePackage: [] });
+    Object.assign(this.tables, { booking: [], bookingAddon: [], branchHours: [], payment: [], servicePackage: [], order: [] });
+    this.order = model('order', 'ord');
     this.booking = model('booking', 'bk');
     this.bookingAddon = model('bookingAddon', 'ba');
     this.branchHours = model('branchHours', 'bh');
@@ -832,6 +834,18 @@ async function staffWorld() {
 const staffA: AuthUser = { id: 'u-staff-a', role: 'STAFF' };
 const staffB: AuthUser = { id: 'u-staff-b', role: 'STAFF' };
 const AFTER_START = new Date('2037-12-01T08:00:00Z');
+
+await check('one booking number: the order number is the same for the customer, the dashboard and the specialist; null without an order', async () => {
+  const { db, service, a, b } = await staffWorld();
+  db.tables.order!.push({ id: 'ord-1', number: 1042 });
+  db.tables.booking!.find((x) => x.id === a.id)!.orderId = 'ord-1';
+  assert.equal((await service.getOwn(alice.id, a.id)).orderNumber, 1042);
+  assert.equal((await service.get(a.id)).orderNumber, 1042);
+  const [mine] = await service.listForStaff('u-staff-a');
+  assert.equal(mine!.orderNumber, 1042);
+  assert.ok(!('orderId' in mine!), 'the specialist gets the number only');
+  assert.equal((await service.get(b.id)).orderNumber, null);
+});
 
 await check('staff ownership: list and details show only bookings assigned to the caller; others answer 404', async () => {
   const { service, a, b } = await staffWorld();

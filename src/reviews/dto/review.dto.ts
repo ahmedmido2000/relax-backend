@@ -53,6 +53,7 @@ export class ReviewDto {
 }
 
 export class AdminReviewDto extends ReviewDto {
+  @ApiProperty({ type: Number, nullable: true, description: 'Booking number' }) orderNumber!: number | null;
   @ApiProperty() customerId!: string;
   @ApiProperty({ type: String, nullable: true, description: 'Full account name (admin only)' }) customerName!: string | null;
   @ApiProperty({ type: String, nullable: true }) serviceNameAr!: string | null;

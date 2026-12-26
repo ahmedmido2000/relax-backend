@@ -29,6 +29,7 @@ import {
   LOYALTY_SETTINGS_ID,
 } from '../loyalty/loyalty-earning.js';
 import { earnCommissionIfEligible } from '../commissions/commission-earning.js';
+import { orderNumbers } from '../bookings/booking-number.js';
 import { lockCustomer, pointsBalance, pointsToSar, walletBalance } from '../wallet/ledgers.js';
 
 type Tx = Prisma.TransactionClient;
@@ -219,7 +220,8 @@ export class PaymentsService {
     });
     const bookings = await this.prisma.booking.findMany({ where: { id: { in: [...new Set(rows.map((r) => r.bookingId))] } } });
     const contacts = await this.customerContacts(rows.map((r) => r.customerId));
-    return rows.map((r) => toAdminDto(r, bookings.find((b) => b.id === r.bookingId)!, contacts.get(r.customerId) ?? null));
+    const numbers = await orderNumbers(this.prisma, bookings.map((b) => b.orderId));
+    return rows.map((r) => toAdminDto(r, bookings.find((b) => b.id === r.bookingId)!, contacts.get(r.customerId) ?? null, numbers));
   }
 
   async get(id: string): Promise<AdminPaymentDto> {
@@ -227,7 +229,7 @@ export class PaymentsService {
     if (!payment) throw paymentNotFound();
     const booking = await this.prisma.booking.findUniqueOrThrow({ where: { id: payment.bookingId } });
     const contacts = await this.customerContacts([payment.customerId]);
-    return toAdminDto(payment, booking, contacts.get(payment.customerId) ?? null);
+    return toAdminDto(payment, booking, contacts.get(payment.customerId) ?? null, await orderNumbers(this.prisma, [booking.orderId]));
   }
 
   /** Admin views only: customer name, email and phone by user id (missing accounts are simply absent). */
@@ -408,9 +410,10 @@ function toPaymentDto(p: Payment): PaymentDto {
   };
 }
 
-function toAdminDto(p: Payment, b: Booking, customer: CustomerContactDto | null): AdminPaymentDto {
+function toAdminDto(p: Payment, b: Booking, customer: CustomerContactDto | null, numbers: Map<string, number>): AdminPaymentDto {
   return {
     ...toPaymentDto(p),
+    orderNumber: (b.orderId ? numbers.get(b.orderId) : null) ?? null,
     customerId: p.customerId,
     reviewedByUserId: p.reviewedByUserId,
     bookingTotal: moneyToApi(b.totalPayable),
